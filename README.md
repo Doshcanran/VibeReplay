@@ -77,6 +77,16 @@
 
 ## Установка и запуск
 
+**Проще всего — установщик.** Скачайте `VibeReplay-Setup-<версия>.exe` в разделе
+[Releases](https://github.com/Doshcanran/vibereplay/releases/latest) и запустите.
+ffmpeg уже внутри (урезанная сборка, ~36 МБ), права администратора не нужны:
+программа ставится в `%LOCALAPPDATA%\Programs\VibeReplay`, появляется в «Пуске» и
+удаляется через «Установленные приложения». Настройки и ролики при удалении
+остаются. Windows SmartScreen может предупредить о неизвестном издателе
+(установщик не подписан) — «Подробнее» → «Выполнить в любом случае».
+
+### Сборка из исходников
+
 Нужно:
 
 * Windows 10 (2004+) или Windows 11;
@@ -95,6 +105,10 @@ cd vibereplay
 cargo build --release
 .\target\release\vibereplay.exe
 ```
+
+Установщик собирается командой `powershell -ExecutionPolicy Bypass -File installer\build.ps1`
+(нужны [Inno Setup 6](https://jrsoftware.org/isinfo.php) и урезанный ffmpeg из
+`tools\ffmpeg`).
 
 По умолчанию запись при запуске **не** начинается: нажмите «Начать буфер» или
 включите «Начинать запись при запуске программы» в настройках.
