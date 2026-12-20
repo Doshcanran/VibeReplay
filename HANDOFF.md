@@ -6,7 +6,7 @@
 ## Состояние проекта
 
 * Путь: `C:\Users\user\Desktop\DDD\replay` (пакет `vibereplay`, Rust edition 2024).
-* Git: приватный репозиторий https://github.com/Doshcanran/vibereplay, ветка `main` (`.gitignore` = `/target`). Пушить можно в `origin main`.
+* Git: публичный репозиторий https://github.com/Doshcanran/vibereplay, ветка `main` (`.gitignore` = `/target`). Пушить можно в `origin main`.
 * Сборка чистая, без предупреждений: `cargo build --release`.
 * Лицензия: **MPL-2.0** (`LICENSE`, `license` в Cargo.toml, заголовок-уведомление
   в начале каждого `.rs` — добавляйте его и в новые файлы). Зависимости — только
