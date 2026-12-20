@@ -17,15 +17,18 @@ Set-Location $root
 $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
 cargo build --release
 if ($LASTEXITCODE) { throw 'cargo build failed' }
+# CARGO_TARGET_DIR — собрать в отдельную папку (например, пока запущена
+# программа из target\release и её exe занят).
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
 
 $stage = Join-Path $PSScriptRoot 'out\stage'
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$stage\licenses" | Out-Null
 
-Copy-Item target\release\vibereplay.exe $stage
+Copy-Item (Join-Path $target 'release\vibereplay.exe') $stage
 foreach ($f in 'ffmpeg.exe', 'ffprobe.exe') { Copy-Item (Join-Path $FfmpegDir $f) $stage }
 # Иконка, которую build.rs собрал для exe (берём самую свежую).
-Get-ChildItem target\release\build -Recurse -Filter app.ico | Sort-Object LastWriteTime -Descending |
+Get-ChildItem (Join-Path $target 'release\build') -Recurse -Filter app.ico | Sort-Object LastWriteTime -Descending |
     Select-Object -First 1 | Copy-Item -Destination "$stage\app.ico"
 Copy-Item LICENSE "$stage\LICENSE.txt"
 Copy-Item (Join-Path $FfmpegSrc 'COPYING.GPLv3') "$stage\licenses\ffmpeg-COPYING.GPLv3.txt"
