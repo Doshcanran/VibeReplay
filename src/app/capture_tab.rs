@@ -149,8 +149,10 @@ impl App {
                     });
                 }
                 None => {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
+                    // С переносом: с кнопкой «Обновить профиль» ряд шире окна и
+                    // растягивал все карточки вкладки за его край.
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
                         if ui.small_button(t("＋ Новый из текущих", "＋ New from current")).clicked() {
                             self.profile_name = Some((true, String::new()));
                         }
@@ -169,8 +171,8 @@ impl App {
                 }
             }
             ui.label(muted(t(
-                "Профиль хранит источник, качество и звук. Переключение — здесь или в меню трея.",
-                "A profile stores source, quality and audio. Switch here or from the tray menu.",
+                "Профиль хранит источник, качество и звук системы (микрофон не трогает). Переключение — здесь или в меню трея.",
+                "A profile stores source, quality and system audio (not the microphone). Switch here or from the tray menu.",
             )));
         });
         if let Some(name) = pick {

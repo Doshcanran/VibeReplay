@@ -5,8 +5,10 @@
 //! Профили настроек записи: «Турнир 1440p/120», «Экономный» и свои.
 //!
 //! Профиль хранит только то, что относится к записи (источник, качество,
-//! звук, дорожки приложений, предпросмотр). Горячие клавиши, папки, язык и
-//! прочие общие настройки от профиля не зависят.
+//! звук системы, дорожки приложений, предпросмотр). Микрофон (включён ли,
+//! устройство, громкость, шумоподавление), горячие клавиши, папки, язык и
+//! прочие личные настройки от профиля не зависят: раньше встроенные профили
+//! с выключенным микрофоном сбрасывали его при каждом переключении.
 
 use serde_json::{Map, Value};
 
@@ -18,8 +20,8 @@ use crate::{recorder, status, tf};
 const KEYS: &[&str] = &[
     "seconds", "length_minutes", "fps", "bitrate", "codec", "encoder", "resolution", "ten_bit",
     "capture_window", "window_exe", "window_title", "monitor", "fallback_monitor",
-    "system_audio", "system_volume", "mic", "mic_device", "mic_volume", "separate_tracks",
-    "noise_suppression", "app_tracks", "preview", "low_memory", "chroma444",
+    "system_audio", "system_volume", "separate_tracks", "app_tracks", "preview", "low_memory",
+    "chroma444",
 ];
 
 /// Снимок настроек записи.
@@ -45,7 +47,8 @@ pub fn apply_to(s: &mut Settings, data: &Map<String, Value>) {
 /// Совпадают ли настройки с профилем (то есть профиль не изменён).
 pub fn matches(s: &Settings, p: &Profile) -> bool {
     let now = snapshot(s);
-    p.data.iter().all(|(k, v)| now.get(k) == Some(v))
+    // Поля, которых в профиле больше нет (микрофон в старых профилях), не считаем.
+    p.data.iter().filter(|(k, _)| KEYS.contains(&k.as_str())).all(|(k, v)| now.get(k) == Some(v))
 }
 
 /// Готовые профили для первого запуска.

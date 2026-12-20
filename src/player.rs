@@ -36,6 +36,8 @@ struct AudioBuf {
     paused: AtomicBool,
     volume: AtomicU32,
     stop: AtomicBool,
+    /// Звук в файле кончился (ffmpeg закрыл поток).
+    eof: AtomicBool,
 }
 
 pub struct Player {
@@ -233,6 +235,19 @@ impl Player {
         if !self.playing {
             return;
         }
+        // Звук кончился раньше видео (бывает короче на доли секунды, в старых
+        // записях — на секунды): часы шли по звуку и вставали, картинка
+        // застывала, ролик не доигрывался. Дальше — по обычному таймеру.
+        let drained = self.audio.as_ref().is_some_and(|(b, _, _)| {
+            b.eof.load(Ordering::Relaxed) && b.q.lock().map(|q| q.is_empty()).unwrap_or(true)
+        });
+        if drained {
+            let pos = self.position();
+            self.audio = None;
+            self.base = pos;
+            self.wall_acc = 0.0;
+            self.wall = Some(Instant::now());
+        }
         let now = self.position();
         let Some(rx) = &self.frames else { return };
         loop {
@@ -375,6 +390,7 @@ impl Player {
             paused: AtomicBool::new(true), // до первого кадра (см. waiting)
             volume: AtomicU32::new(self.volume.to_bits()),
             stop: AtomicBool::new(false),
+            eof: AtomicBool::new(false),
         });
         let Ok(mut c) = Command::new(&self.ffmpeg)
             .creation_flags(CREATE_NO_WINDOW)
@@ -405,6 +421,7 @@ impl Player {
                 }
                 q.extend(chunk[..n / 4 * 4].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])));
             }
+            feed.eof.store(true, Ordering::Relaxed);
         });
         let play = buf.clone();
         let chn = ch as usize;
@@ -583,6 +600,34 @@ mod tests {
         println!("beeps   {beeps:.2?}");
         let d: Vec<f64> = flashes.iter().filter_map(|f| beeps.iter().find(|b| (*b - f).abs() < 0.6).map(|b| b - f)).collect();
         println!("beep minus flash: {d:.3?}");
+    }
+
+
+    /// Доигрывает ли плеер до конца: перемотка к концу и ожидание.
+    /// cargo test --release plays_to_end -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn plays_to_end() {
+        let path = std::env::var("VIBEREPLAY_TEST_VIDEO").expect("укажите файл");
+        let ff = crate::config::resolve_ffmpeg("ffmpeg");
+        let mut p = super::Player::open(std::path::Path::new(&path), &ff).unwrap();
+        p.set_volume(0.0);
+        let d = p.duration;
+        p.seek(d * 0.8);
+        let t0 = std::time::Instant::now();
+        let mut last_frame = 0.0;
+        while t0.elapsed().as_secs_f64() < d * 0.2 + 5.0 && !p.ended() {
+            p.tick();
+            if let Some((_, fresh)) = p.frame.as_mut() {
+                if *fresh {
+                    *fresh = false;
+                    last_frame = p.position();
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        println!("duration {d:.2}: pos {:.2}, last fresh frame at {last_frame:.2}, ended {}", p.position(), p.ended());
+        assert!(p.ended() && p.position() > d - 0.3);
     }
 
 }

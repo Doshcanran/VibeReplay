@@ -218,9 +218,10 @@ impl App {
                     a.exclude = j == i;
                 }
             }
-            ui.horizontal(|ui| {
+            // С переносом: в один ряд не помещалось и растягивало карточки.
+            ui.horizontal_wrapped(|ui| {
                 egui::ComboBox::from_id_salt("newapp")
-                    .width(200.0)
+                    .width(170.0)
                     .truncate()
                     .selected_text(if self.new_app.is_empty() { t("Выберите приложение…", "Choose an app…").to_string() } else { self.new_app.clone() })
                     .show_ui(ui, |ui| {

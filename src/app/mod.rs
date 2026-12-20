@@ -347,6 +347,8 @@ impl eframe::App for App {
                         3 => self.tab_settings(ui),
                         _ => self.tab_record(ui),
                     }
+                    // Отступ снизу: последняя карточка не прилипает к краю окна.
+                    ui.add_space(8.0);
                 });
             });
 
