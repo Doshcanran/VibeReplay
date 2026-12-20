@@ -54,6 +54,15 @@ BSFS=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,extract_extradata,null
 
 # x265.pc тянет динамическую libgcc_s — для статической сборки она лишняя
 sed -i 's/ -lgcc_s//g' ffbuild/config.mak
+
+# Планировщик ffmpeg не пускает один поток вперёд другого больше чем на
+# 0,1 с и останавливает чтение «убежавшего» входа. Звук из каналов под
+# нагрузкой (игра) приходит рывками, ffmpeg придерживает захват экрана, а
+# gfxcapture хранит лишь 2 кадра — остальные теряются (в игре ~37 кадров/с
+# вместо ~50). 1 с запаса этого не допускает; метки времени и синхронность
+# не меняются, растёт только очередь (до ~1 с видео в памяти).
+sed -i 's/^#define SCHEDULE_TOLERANCE (100 \* 1000)$/#define SCHEDULE_TOLERANCE (1000 * 1000)/' fftools/ffmpeg_sched.c
+grep -q '^#define SCHEDULE_TOLERANCE (1000 \* 1000)$' fftools/ffmpeg_sched.c || { echo "SCHEDULE_TOLERANCE не найден — проверьте патч"; exit 1; }
 grep -E '^(Enabled (filters|encoders|indevs)|External libraries|threading support)' -A4 "$FFSRC/configure.log" | head -40
 make -j"$(nproc)" > "$FFSRC/make.log" 2>&1 || { tail -40 "$FFSRC/make.log"; exit 1; }
 strip ffmpeg.exe ffprobe.exe

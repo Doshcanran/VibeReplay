@@ -148,3 +148,35 @@ fn repaint() {
         c.request_repaint();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// Полная ручная запись без окна программы — для замеров (частота
+    /// кадров, синхронность звука). Пишет окно ffplay.exe (или любое окно
+    /// VIBEREPLAY_TEST_EXE) VIBEREPLAY_TEST_SECS секунд в VIBEREPLAY_TEST_OUT:
+    /// cargo test --release manual_probe -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn manual_probe() {
+        let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
+        let secs: u64 = env("VIBEREPLAY_TEST_SECS", "60").parse().unwrap();
+        let mut s = crate::config::Settings::default();
+        s.capture_window = true;
+        s.window_exe = env("VIBEREPLAY_TEST_EXE", "ffplay.exe");
+        s.window_title = env("VIBEREPLAY_TEST_TITLE", "");
+        s.fps = 60;
+        s.bitrate = 50;
+        s.system_audio = env("VIBEREPLAY_TEST_SYS", "1") == "1";
+        s.mic = env("VIBEREPLAY_TEST_MIC", "1") == "1";
+        s.notifications = false;
+        s.overlay = false;
+        s.preview = false;
+        s.game_folders = false;
+        s.manual_dir = env("VIBEREPLAY_TEST_OUT", &std::env::temp_dir().to_string_lossy()).into();
+        super::start(&s).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(secs));
+        super::stop();
+        // stop() дописывает файл в своём потоке.
+        std::thread::sleep(std::time::Duration::from_secs(12));
+    }
+}

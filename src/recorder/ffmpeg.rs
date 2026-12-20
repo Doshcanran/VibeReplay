@@ -114,7 +114,9 @@ pub(crate) fn prepare(
         .stdin(Stdio::piped()) // для команды «q» — аккуратной остановки
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    cmd.args(["-hide_banner", "-loglevel", "error", "-nostats", "-y"]);
+    // VIBEREPLAY_FFMPEG_LOGLEVEL=verbose — подробный журнал ffmpeg (диагностика).
+    let level = std::env::var("VIBEREPLAY_FFMPEG_LOGLEVEL").unwrap_or_else(|_| "error".into());
+    cmd.args(["-hide_banner", "-loglevel", &level, "-nostats", "-y"]);
 
     // Вход 0: экран или окно через Windows Graphics Capture. Размер кадра
     // фиксирован: окно вписывается с сохранением пропорций.
@@ -122,17 +124,23 @@ pub(crate) fn prepare(
     // Масштабирование в gfxcapture (scale_aspect) — проход шейдера на каждый
     // кадр: ~16 % 3D-нагрузки на 3440×1440@60 даже при совпадающем размере.
     // Если пишется монитор ровно в его разрешении, масштабировать нечего —
-    // режим crop даёт тот же кадр за ~2 % (замер).
-    let native = target.window.is_none()
+    // режим crop даёт тот же кадр за ~2 % (замер). Полноэкранная игра тоже
+    // пишется через свой монитор (hmonitor=…), так что и её это касается.
+    let native = target.arg.starts_with("hmonitor=")
         && sources::monitors()
             .iter()
             .find(|m| m.handle == target.monitor)
             .is_some_and(|m| (m.width & !1, m.height & !1) == (w, h));
     let resize = if native { "crop" } else { "scale_aspect" };
+    // max_framerate — минимальный интервал между кадрами WGC. Кадры экрана
+    // приходят с дрожанием, и при пределе ровно 1/60 с часть из них приходит
+    // «раньше срока» и выбрасывается: на мониторе 60 Гц выходило ~46 кадров/с
+    // вместо 60. С запасом 25 % — 59–60 (замер: 66 → 57, 75 → 59, 120 → 58).
+    let max_fps = s.fps * 5 / 4;
     cmd.args(["-f", "lavfi", "-i"]).arg(format!(
         "gfxcapture={}:max_framerate={}:width={w}:height={h}:resize_mode={resize}:capture_cursor=1{}",
         target.arg,
-        s.fps,
+        max_fps,
         if ten_bit { ":output_fmt=10bit" } else { "" }
     ));
 
