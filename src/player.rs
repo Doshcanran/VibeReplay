@@ -292,9 +292,9 @@ impl Player {
                 if n == 0 || feed.stop.load(Ordering::Relaxed) {
                     break;
                 }
-                let mut q = feed.q.lock().unwrap();
+                let mut q = feed.q.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 while q.len() > limit && !feed.stop.load(Ordering::Relaxed) {
-                    q = feed.cv.wait(q).unwrap();
+                    q = feed.cv.wait(q).unwrap_or_else(std::sync::PoisonError::into_inner);
                 }
                 q.extend(chunk[..n / 4 * 4].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])));
             }
@@ -328,7 +328,7 @@ fn fill(buf: &AudioBuf, data: &mut [f32], ch: usize) {
         return;
     }
     let vol = f32::from_bits(buf.volume.load(Ordering::Relaxed));
-    let mut q = buf.q.lock().unwrap();
+    let mut q = buf.q.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut taken = 0;
     for s in data.iter_mut() {
         match q.pop_front() {

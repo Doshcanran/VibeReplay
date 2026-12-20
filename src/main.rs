@@ -21,10 +21,15 @@ mod appaudio;
 mod autostart;
 mod audio;
 mod config;
+#[cfg(test)]
+mod core_tests;
+mod crash;
+mod ffcheck;
 mod games;
 mod gpu;
 mod hotkey;
 mod manual;
+mod membuf;
 mod i18n;
 mod notify;
 mod overlay;
@@ -35,6 +40,7 @@ mod ptt;
 mod recorder;
 mod replays;
 mod saver;
+mod shell;
 mod sources;
 mod stats;
 mod status;
@@ -45,6 +51,7 @@ use std::sync::Arc;
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    crash::install();
     // Запуск по кнопке уведомления (vibereplay:open/…): открыть и выйти.
     if let Some(link) = std::env::args().nth(1) {
         if notify::handle_link(&link) {
@@ -68,6 +75,7 @@ fn main() -> eframe::Result {
 
     let mut cfg = config::load();
     i18n::set(&cfg.language);
+    ffcheck::check_async(&cfg.ffmpeg);
     // Первый запуск: готовые профили.
     if cfg.profiles.is_empty() {
         cfg.profiles = profiles::defaults(&cfg);
@@ -81,6 +89,7 @@ fn main() -> eframe::Result {
     let from_autostart = std::env::args().any(|a| a == autostart::TRAY_ARG);
     let icon = egui::IconData { rgba: tray::ICON_256.to_vec(), width: 256, height: 256 };
     let options = eframe::NativeOptions {
+        renderer: eframe::Renderer::Glow,
         viewport: egui::ViewportBuilder::default()
             .with_title(tray::TITLE)
             .with_inner_size([460.0, 780.0])

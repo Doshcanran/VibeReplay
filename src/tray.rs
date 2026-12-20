@@ -107,7 +107,7 @@ impl Tray {
         for it in items.drain(..) {
             let _ = self.profiles.remove(&it);
         }
-        let mut map = PROFILE_IDS.lock().unwrap();
+        let mut map = PROFILE_IDS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         map.clear();
         for n in names {
             let it = CheckMenuItem::new(n, true, Some(n) == active.map(|a| a.to_string()).as_ref(), None);
@@ -122,7 +122,7 @@ impl Tray {
 static PROFILE_IDS: std::sync::Mutex<Vec<(MenuId, String)>> = std::sync::Mutex::new(Vec::new());
 
 fn profile_for(id: &MenuId) -> Option<String> {
-    PROFILE_IDS.lock().unwrap().iter().find(|(i, _)| i == id).map(|(_, n)| n.clone())
+    PROFILE_IDS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().find(|(i, _)| i == id).map(|(_, n)| n.clone())
 }
 
 impl Tray {

@@ -78,7 +78,7 @@ pub fn rename(p: &Path, new_name: &str) -> anyhow::Result<PathBuf> {
     let to = p.with_file_name(format!("{stem}.{ext}"));
     anyhow::ensure!(!to.exists(), crate::i18n::t("файл с таким именем уже есть", "a file with this name already exists"));
     std::fs::rename(p, &to)?;
-    if let Some(m) = META.lock().unwrap().as_mut() {
+    if let Some(m) = META.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
         if let Some(v) = m.remove(p) {
             m.insert(to.clone(), v);
         }
@@ -97,18 +97,18 @@ pub fn usage(dir: &Path) -> (u64, usize) {
 }
 
 pub fn duration(p: &Path) -> Option<f32> {
-    META.lock().unwrap().as_ref()?.get(p).map(|m| m.duration).filter(|d| d.is_finite())
+    META.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref()?.get(p).map(|m| m.duration).filter(|d| d.is_finite())
 }
 
 /// Превью кадра (RGBA THUMB_W×THUMB_H), если уже готово.
 pub fn thumb(p: &Path) -> Option<Vec<u8>> {
-    META.lock().unwrap().as_ref()?.get(p)?.thumb.clone()
+    META.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref()?.get(p)?.thumb.clone()
 }
 
 /// Узнаёт длительность и делает превью для новых файлов — в одном фоновом потоке.
 pub fn probe_missing(items: &[Item], ffmpeg: &str) {
     let missing: Vec<(PathBuf, u64, SystemTime)> = {
-        let g = META.lock().unwrap();
+        let g = META.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         items
             .iter()
             .filter(|i| g.as_ref().is_none_or(|m| !m.contains_key(&i.path)))
@@ -132,7 +132,7 @@ pub fn probe_missing(items: &[Item], ffmpeg: &str) {
                 .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<f32>().ok())
                 .unwrap_or(f32::NAN);
             let thumb = make_thumb(&ffmpeg, &p, size, modified, duration);
-            META.lock().unwrap().get_or_insert_with(HashMap::new).insert(p, Meta { duration, thumb });
+            META.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_with(HashMap::new).insert(p, Meta { duration, thumb });
             if let Some(c) = status::ctx() {
                 c.request_repaint();
             }
@@ -211,7 +211,7 @@ pub fn recycle(paths: &[&Path]) -> bool {
     op.pFrom = from.as_ptr();
     op.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI) as _;
     let ok = unsafe { SHFileOperationW(&mut op) } == 0;
-    if let Some(m) = META.lock().unwrap().as_mut() {
+    if let Some(m) = META.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
         for p in paths {
             m.remove(*p);
         }

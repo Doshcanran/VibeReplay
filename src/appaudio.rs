@@ -36,11 +36,11 @@ const LAG_FRAMES: u64 = RATE as u64 / 10;
 static LEVELS: Mutex<Option<HashMap<String, f32>>> = Mutex::new(None);
 
 pub fn level(exe: &str) -> f32 {
-    LEVELS.lock().unwrap().as_ref().and_then(|m| m.get(&exe.to_lowercase()).copied()).unwrap_or(0.0)
+    LEVELS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().and_then(|m| m.get(&exe.to_lowercase()).copied()).unwrap_or(0.0)
 }
 
 fn set_level(exe: &str, v: f32) {
-    LEVELS.lock().unwrap().get_or_insert_with(HashMap::new).insert(exe.to_lowercase(), v);
+    LEVELS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_with(HashMap::new).insert(exe.to_lowercase(), v);
 }
 
 #[implement(IActivateAudioInterfaceCompletionHandler)]

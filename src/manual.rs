@@ -33,7 +33,7 @@ static MANUAL: Mutex<Option<Manual>> = Mutex::new(None);
 
 /// Сколько уже идёт ручная запись (None — не идёт).
 pub fn elapsed() -> Option<f32> {
-    MANUAL.lock().unwrap().as_ref().map(|m| m.started.elapsed().as_secs_f32())
+    MANUAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().map(|m| m.started.elapsed().as_secs_f32())
 }
 
 /// Горячая клавиша: начать или остановить (настройки — текущие применённые).
@@ -50,6 +50,11 @@ pub fn start(s: &Settings) -> Result<()> {
     if elapsed().is_some() {
         return Ok(());
     }
+    if let Some(e) = crate::ffcheck::blocking_error() {
+        anyhow::bail!(e);
+    }
+    // Минимум 2 ГБ под запись (дальше следит сторож ниже).
+    recorder::check_space(s.manual_dir(), 2 * 1024 * 1024 * 1024)?;
     let ffmpeg = config::resolve_ffmpeg(&s.ffmpeg);
     let target = recorder::desired_target(s)?;
     let size = recorder::frame_size(s)?;
@@ -72,12 +77,13 @@ pub fn start(s: &Settings) -> Result<()> {
     }
     prep.cmd.args(["-f", "matroska"]).arg(&path);
     let proc = recorder::launch(prep, &ffmpeg)?;
+    recorder::set_preview_spec(true, proc.preview.clone());
 
     status::log(tf!("Ручная запись: {} → {}", "Manual recording: {} → {}", target.label, path.display()));
     if s.overlay {
         overlay::show(t("● Запись началась", "● Recording started").into(), game.clone(), false);
     }
-    *MANUAL.lock().unwrap() = Some(Manual {
+    *MANUAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Manual {
         proc,
         path,
         game,
@@ -86,11 +92,23 @@ pub fn start(s: &Settings) -> Result<()> {
         overlay: s.overlay,
     });
     repaint();
+    // Сторож: место кончается — останавливаем запись, пока файл цел.
+    let dir = s.manual_dir().to_path_buf();
+    std::thread::spawn(move || {
+        while elapsed().is_some() {
+            std::thread::sleep(Duration::from_secs(5));
+            if recorder::free_space(&dir).is_some_and(|f| f < 500 * 1024 * 1024) && elapsed().is_some() {
+                status::log(t("Ручная запись остановлена: на диске почти нет места", "Manual recording stopped: the disk is almost full"));
+                notify::simple(t("Мало места на диске", "Low disk space"), t("Ручная запись остановлена, файл сохранён", "Manual recording stopped, file saved"));
+                stop();
+            }
+        }
+    });
     Ok(())
 }
 
 pub fn stop() {
-    let Some(mut m) = MANUAL.lock().unwrap().take() else { return };
+    let Some(mut m) = MANUAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() else { return };
     let secs = m.started.elapsed().as_secs_f32();
     repaint();
     std::thread::spawn(move || {
@@ -108,7 +126,7 @@ pub fn stop() {
         }
         let _ = m.proc.child.kill();
         let _ = m.proc.child.wait();
-        m.proc.kill_preview();
+        recorder::set_preview_spec(true, None);
         for p in &m.proc.pipes {
             crate::pipe::unblock(p);
         }

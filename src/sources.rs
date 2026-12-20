@@ -241,3 +241,36 @@ pub fn root_pid(exe: &str, procs: &[(u32, u32, String)]) -> Option<u32> {
         .or(same.first())
         .map(|p| p.0)
 }
+
+/// Снимок мониторов (с флагом HDR) и окон — обновляется в фоне раз в 2 с,
+/// пока окно программы видно. Окно только читает его (без WinAPI/DXGI в UI).
+#[derive(Clone, Default)]
+pub struct Snapshot {
+    pub monitors: Vec<Monitor>,
+    pub hdr: Vec<bool>,
+    pub windows: Vec<Window>,
+}
+
+static SNAP: std::sync::Mutex<Option<Snapshot>> = std::sync::Mutex::new(None);
+
+fn take_snapshot() -> Snapshot {
+    let monitors = monitors();
+    let hdr = monitors.iter().map(|m| crate::gpu::is_hdr_monitor(m.handle)).collect();
+    Snapshot { monitors, hdr, windows: windows() }
+}
+
+pub fn snapshot() -> Snapshot {
+    let mut g = SNAP.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if g.is_none() {
+        // Первый раз — сразу (дальше обновляет фон).
+        *g = Some(take_snapshot());
+        std::thread::spawn(|| loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if crate::status::ui_visible() {
+                let s = take_snapshot();
+                *SNAP.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(s);
+            }
+        });
+    }
+    g.clone().unwrap_or_default()
+}

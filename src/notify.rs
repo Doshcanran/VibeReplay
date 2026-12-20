@@ -60,26 +60,22 @@ pub fn handle_link(arg: &str) -> bool {
         return false;
     };
     let (action, enc) = rest.split_once('/').unwrap_or((rest, ""));
-    let path = decode(enc);
-    let _ = match action {
-        "open" => std::process::Command::new("cmd")
-            .args(["/C", "start", ""])
-            .arg(&path)
-            .creation_flags_no_window()
-            .spawn(),
-        _ => std::process::Command::new("explorer").arg(format!("/select,{path}")).spawn(),
-    };
-    true
-}
-
-trait NoWindow {
-    fn creation_flags_no_window(&mut self) -> &mut Self;
-}
-impl NoWindow for std::process::Command {
-    fn creation_flags_no_window(&mut self) -> &mut Self {
-        use std::os::windows::process::CommandExt;
-        self.creation_flags(crate::recorder::CREATE_NO_WINDOW)
+    let path = std::path::PathBuf::from(decode(enc));
+    // Ссылку может подсунуть любая страница в браузере — открываем только
+    // наши видео из папок повторов и ручных записей, и только без оболочки.
+    let s = crate::config::load();
+    let allowed = vec![s.out_dir.clone(), s.manual_dir().to_path_buf()];
+    if !crate::shell::is_safe_media(&path, &allowed) {
+        return true; // ссылка наша, но файл не наш — молча игнорируем
     }
+    match action {
+        "open" => {
+            crate::shell::open_file(&path);
+        }
+        "folder" => crate::shell::show_in_folder(&path),
+        _ => {}
+    }
+    true
 }
 
 /// Процентное кодирование: в ссылке остаются только безопасные символы.

@@ -64,6 +64,8 @@ pub struct Settings {
     pub out_dir: PathBuf,
     /// Где держать кольцевой буфер; пусто — временная папка Windows.
     pub buffer_dir: PathBuf,
+    /// Держать буфер в оперативной памяти, а не на диске (бережёт SSD).
+    pub buffer_in_ram: bool,
 
     pub system_audio: bool,
     pub system_volume: f32,
@@ -134,6 +136,7 @@ impl Default for Settings {
             hotkey: "ctrl+alt+f10".into(), // Alt+F10 обычно занят оверлеем NVIDIA
             out_dir: PathBuf::from(home).join("Videos").join("Replays"),
             buffer_dir: PathBuf::new(),
+            buffer_in_ram: false,
             system_audio: true,
             system_volume: 1.0,
             mic: false,
@@ -177,12 +180,49 @@ fn old_path() -> PathBuf {
     PathBuf::from(base).join("replay").join("settings.json")
 }
 
+fn backup_path() -> PathBuf {
+    path().with_file_name("settings.bak.json")
+}
+
+fn parse(p: &std::path::Path) -> Option<Result<Settings, String>> {
+    let text = std::fs::read_to_string(p).ok()?; // файла нет
+    Some(serde_json::from_str(&text).map_err(|e| e.to_string()))
+}
+
+/// Загружает настройки. Повреждённый файл не теряется молча: он
+/// сохраняется как settings.broken-<время>.json, а настройки берутся из
+/// резервной копии settings.bak.json (её пишет save()).
 pub fn load() -> Settings {
-    let p = if path().exists() { path() } else { old_path() };
-    let mut s: Settings = std::fs::read_to_string(p)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
+    let main = if path().exists() { path() } else { old_path() };
+    let mut s = match parse(&main) {
+        None => Settings::default(),
+        Some(Ok(s)) => s,
+        Some(Err(e)) => {
+            let broken = main.with_file_name(format!("settings.broken-{}.json", chrono::Local::now().format("%Y%m%d-%H%M%S")));
+            let _ = std::fs::copy(&main, &broken);
+            crate::status::log(crate::tf!(
+                "Файл настроек повреждён ({e}); копия: {}",
+                "Settings file is corrupted ({e}); copy: {}",
+                broken.display()
+            ));
+            match parse(&backup_path()) {
+                Some(Ok(b)) => {
+                    crate::status::log(crate::i18n::t(
+                        "Настройки восстановлены из резервной копии",
+                        "Settings restored from the backup",
+                    ));
+                    b
+                }
+                _ => {
+                    crate::status::log(crate::i18n::t(
+                        "Резервной копии нет — настройки по умолчанию",
+                        "No backup — using default settings",
+                    ));
+                    Settings::default()
+                }
+            }
+        }
+    };
     s.normalize();
     s
 }
@@ -244,10 +284,17 @@ impl Settings {
     }
 }
 
+/// Сохраняет настройки атомарно (временный файл → замена), а прежнюю
+/// рабочую версию оставляет в settings.bak.json.
 pub fn save(s: &Settings) -> anyhow::Result<()> {
     let p = path();
     std::fs::create_dir_all(p.parent().unwrap())?;
-    std::fs::write(p, serde_json::to_string_pretty(s)?)?;
+    if matches!(parse(&p), Some(Ok(_))) {
+        let _ = std::fs::copy(&p, backup_path());
+    }
+    let tmp = p.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(s)?)?;
+    std::fs::rename(&tmp, &p)?; // на одном диске — атомарная замена
     Ok(())
 }
 
@@ -288,11 +335,11 @@ pub fn resolve_ffmpeg(setting: &str) -> String {
 static CURRENT: std::sync::Mutex<Option<Settings>> = std::sync::Mutex::new(None);
 
 pub fn set_current(s: &Settings) {
-    *CURRENT.lock().unwrap() = Some(s.clone());
+    *CURRENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(s.clone());
 }
 
 pub fn current() -> Settings {
-    CURRENT.lock().unwrap().clone().unwrap_or_default()
+    CURRENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().unwrap_or_default()
 }
 
 /// Счётчик изменений настроек «снаружи» окна (профиль из трея): окно

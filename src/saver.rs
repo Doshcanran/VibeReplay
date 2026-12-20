@@ -11,23 +11,33 @@ use std::process::{Command, Stdio};
 
 use anyhow::{bail, Result};
 
+pub use crate::membuf::Piece;
 use crate::recorder::{list_segments, CREATE_NO_WINDOW, SEGMENT_SECS};
 
-/// Склеивает последние `seconds` из буфера в файл `out`.
+/// Склеивает последние `seconds` из буфера на диске в файл `out`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn save(ffmpeg: &str, buf_dir: &Path, out: &Path, seconds: u32, tracks: &[String]) -> Result<PathBuf> {
+    save_pieces(ffmpeg, disk_pieces(buf_dir, seconds)?, out, seconds, tracks)
+}
+
+/// Сколько кусков нужно на `seconds` (последний ещё пишется — берём на один больше).
+pub fn pieces_for(seconds: u32) -> usize {
+    (seconds.div_ceil(SEGMENT_SECS) + 1) as usize
+}
+
+/// Последние куски буфера на диске. Файлы открываются сразу: открытый файл
+/// остаётся читаемым, даже если уборщик удалит его во время сохранения.
+pub fn disk_pieces(buf_dir: &Path, seconds: u32) -> Result<Vec<Piece>> {
     let segs = list_segments(buf_dir)?;
-    if segs.is_empty() {
+    let take = &segs[segs.len().saturating_sub(pieces_for(seconds))..];
+    Ok(take.iter().filter_map(|p| File::open(p).ok()).map(Piece::File).collect())
+}
+
+/// Склеивает куски (с диска или из памяти) в файл `out` без перекодирования.
+pub fn save_pieces(ffmpeg: &str, pieces: Vec<Piece>, out: &Path, seconds: u32, tracks: &[String]) -> Result<PathBuf> {
+    if pieces.is_empty() {
         bail!(crate::i18n::t("буфер ещё пуст", "the buffer is still empty"));
     }
-    // Последний кусок ещё пишется — он тоже идёт в дело (mpegts читается и
-    // недописанным), поэтому берём на один кусок больше.
-    let n = (seconds.div_ceil(SEGMENT_SECS) + 1) as usize;
-    let take = &segs[segs.len().saturating_sub(n)..];
-
-    // Открываем все куски сразу: открытый файл остаётся читаемым, даже если
-    // уборщик буфера удалит его, пока идёт долгое сохранение.
-    let files: Vec<File> = take.iter().filter_map(|p| File::open(p).ok()).collect();
-
     if let Some(dir) = out.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -59,15 +69,19 @@ pub fn save(ffmpeg: &str, buf_dir: &Path, out: &Path, seconds: u32, tracks: &[St
 
     let mut stdin = child.stdin.take().unwrap();
     let feeder = std::thread::spawn(move || {
-        let n = files.len();
-        for (i, mut f) in files.into_iter().enumerate() {
-            let ok = if i + 1 == n {
+        use std::io::{Read, Write};
+        let n = pieces.len();
+        for (i, piece) in pieces.into_iter().enumerate() {
+            let last = i + 1 == n;
+            let ok = match piece {
                 // Последний кусок ещё пишется — без его недописанного кадра.
-                let mut b = Vec::new();
-                use std::io::{Read, Write};
-                f.read_to_end(&mut b).is_ok() && stdin.write_all(trim_incomplete(&b)).is_ok()
-            } else {
-                std::io::copy(&mut f, &mut stdin).is_ok()
+                Piece::File(mut f) if last => {
+                    let mut b = Vec::new();
+                    f.read_to_end(&mut b).is_ok() && stdin.write_all(trim_incomplete(&b)).is_ok()
+                }
+                Piece::File(mut f) => std::io::copy(&mut f, &mut stdin).is_ok(),
+                Piece::Mem(b) if last => stdin.write_all(trim_incomplete(&b)).is_ok(),
+                Piece::Mem(b) => stdin.write_all(&b).is_ok(),
             };
             if !ok {
                 break; // ffmpeg завершился с ошибкой — она будет в stderr
@@ -86,7 +100,7 @@ pub fn save(ffmpeg: &str, buf_dir: &Path, out: &Path, seconds: u32, tracks: &[St
 /// Обрезает недописанный хвост MPEG-TS: оставляет целые пакеты по 188 байт
 /// и отрезает последний кадр видео (он может быть оборван на середине).
 /// Видео — поток с наибольшим числом пакетов.
-fn trim_incomplete(b: &[u8]) -> &[u8] {
+pub(crate) fn trim_incomplete(b: &[u8]) -> &[u8] {
     const P: usize = 188;
     let b = &b[..b.len() / P * P];
     let pid = |i: usize| ((b[i + 1] as u16 & 0x1f) << 8) | b[i + 2] as u16;

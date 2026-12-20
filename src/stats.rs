@@ -28,7 +28,7 @@ pub struct Stats {
 static CURRENT: Mutex<Option<Stats>> = Mutex::new(None);
 
 pub fn get() -> Option<Stats> {
-    *CURRENT.lock().unwrap()
+    *CURRENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub fn start() {
@@ -39,6 +39,12 @@ pub fn start() {
         let ncpu = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
         loop {
             std::thread::sleep(std::time::Duration::from_secs(1));
+            // Окно скрыто — счётчики никто не видит, не опрашиваем.
+            if !crate::status::ui_visible() {
+                prev.clear();
+                last = Instant::now();
+                continue;
+            }
             let mut pids = vec![std::process::id()];
             pids.extend(crate::recorder::ffmpeg_pids());
 
@@ -57,7 +63,7 @@ pub fn start() {
             }
             prev = now_times;
             let (g3d, genc, ok) = gpu.as_mut().map_or((0.0, 0.0, false), |g| g.sample(&pids));
-            *CURRENT.lock().unwrap() = Some(Stats {
+            *CURRENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Stats {
                 cpu: cpu as f32,
                 ram_mb: ram as f32 / 1_048_576.0,
                 gpu_3d: g3d,
