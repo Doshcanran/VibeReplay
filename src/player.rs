@@ -56,6 +56,10 @@ pub struct Player {
     wall: Option<Instant>,
     wall_acc: f64,
     ended: bool,
+    /// После старта и перемотки часы стоят, пока не придёт первый кадр:
+    /// на 3440×1440 ffmpeg декодирует от ключевого кадра до ~1 с, и без
+    /// ожидания звук и часы убегали бы вперёд картинки.
+    waiting: Option<Instant>,
 }
 
 impl Player {
@@ -79,8 +83,11 @@ impl Player {
         let duration: f64 = probe(&["-show_entries", "format=duration", "-of", "csv=p=0"]).parse().unwrap_or(0.0);
         let dims = probe(&["-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x"]);
         let (vw, vh) = dims.split_once('x').and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))).unwrap_or((1920, 1080));
-        // Предпросмотр не больше 1280 по ширине и 720 по высоте, чётные стороны.
-        let k = (1280.0 / vw as f64).min(720.0 / vh as f64).min(1.0);
+        // Кадры — в исходном разрешении (до 4K): уменьшенные до 1280×720 и
+        // растянутые обратно на окно, они давали мыло на любом тексте.
+        // Декодирование 3440×1440 в RGBA при 30 кадрах/с — ~1,6× реального
+        // времени на i7-9700KF.
+        let k = (3840.0 / vw as f64).min(2160.0 / vh as f64).min(1.0);
         let size = (((vw as f64 * k) as u32) & !1, ((vh as f64 * k) as u32) & !1);
         let tracks: Vec<String> = probe(&["-select_streams", "a", "-show_entries", "stream_tags=title", "-of", "csv=p=0"])
             .lines()
@@ -105,6 +112,7 @@ impl Player {
             wall: None,
             wall_acc: 0.0,
             ended: false,
+            waiting: None,
         };
         p.start(0.0);
         Ok(p)
@@ -130,6 +138,9 @@ impl Player {
 
     pub fn set_playing(&mut self, on: bool) {
         self.playing = on;
+        if self.waiting.is_some() {
+            return; // часы запустит первый кадр (tick)
+        }
         if let Some((buf, _, _)) = &self.audio {
             buf.paused.store(!on, Ordering::Relaxed);
         }
@@ -161,6 +172,22 @@ impl Player {
 
     /// Вызывается каждый кадр UI: берёт кадр, соответствующий часам.
     pub fn tick(&mut self) {
+        if let Some(since) = self.waiting {
+            let got = match self.frames.as_ref().map(|rx| rx.try_recv()) {
+                Some(Ok((_, px))) => {
+                    self.frame = Some((px, true));
+                    true
+                }
+                Some(Err(std::sync::mpsc::TryRecvError::Empty)) => since.elapsed().as_secs() >= 3,
+                _ => true,
+            };
+            if !got {
+                return;
+            }
+            self.waiting = None;
+            let on = self.playing;
+            self.set_playing(on);
+        }
         if !self.playing {
             return;
         }
@@ -217,7 +244,8 @@ impl Player {
         self.stop_decoders();
         self.base = at;
         self.wall_acc = 0.0;
-        self.wall = self.playing.then(Instant::now);
+        self.wall = None;
+        self.waiting = Some(Instant::now());
 
         // Видео: сырые RGBA-кадры фиксированного размера.
         let (w, h) = self.size;
@@ -225,7 +253,7 @@ impl Player {
             .creation_flags(CREATE_NO_WINDOW)
             .args(["-v", "error", "-ss", &format!("{at:.3}"), "-i"])
             .arg(&self.path)
-            .args(["-map", "0:v:0", "-vf", &format!("fps={FPS},scale={w}:{h}"), "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"])
+            .args(["-map", "0:v:0", "-vf", &format!("fps={FPS},scale={w}:{h}:threads=0"), "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -265,7 +293,7 @@ impl Player {
             q: Mutex::new(VecDeque::new()),
             cv: Condvar::new(),
             played: AtomicU64::new(0),
-            paused: AtomicBool::new(!self.playing),
+            paused: AtomicBool::new(true), // до первого кадра (см. waiting)
             volume: AtomicU32::new(self.volume.to_bits()),
             stop: AtomicBool::new(false),
         });
@@ -380,19 +408,22 @@ mod tests {
         let f = run(&mut p, 2000);
         println!("after 2 s: pos {:.2}, frames shown {f}", p.position());
         assert!(f > 20 && p.position() > 1.0);
+        // Первый кадр после перемотки — до ~2 с (3440×1440, HEVC 4:4:4 без
+        // аппаратного декодирования); часы всё это время стоят.
         p.seek(6.0);
-        let f = run(&mut p, 1000);
-        println!("after seek to 6 s + 1 s: pos {:.2}, frames {f}", p.position());
-        assert!(p.position() > 6.3 && p.position() < 8.0);
+        let f = run(&mut p, 2500);
+        println!("after seek to 6 s + 2.5 s: pos {:.2}, frames {f}", p.position());
+        assert!(f > 5 && p.position() > 6.3 && p.position() < 8.6);
         p.set_playing(false);
         let before = p.position();
         run(&mut p, 500);
         println!("paused: {:.2} -> {:.2}", before, p.position());
         assert!((p.position() - before).abs() < 0.05);
-        p.set_track(2);
+        // Последняя дорожка (в ролике их может быть и одна).
+        p.set_track(p.tracks.len().saturating_sub(1).min(2));
         p.set_playing(true);
-        let f = run(&mut p, 800);
-        println!("track 3: pos {:.2}, frames {f}", p.position());
+        let f = run(&mut p, 2500);
+        println!("other track: pos {:.2}, frames {f}", p.position());
         assert!(f > 5);
     }
 }
