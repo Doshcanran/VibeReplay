@@ -1,0 +1,27 @@
+name: Feature request / Предложить идею
+description: Suggest a new feature or an improvement. / Новая возможность или улучшение.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: You can write in English or Russian. / Можно писать по-английски или по-русски.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would it solve? / Какую задачу это решит?
+      description: Describe the situation, not only the solution. / Опишите ситуацию, а не только решение.
+      placeholder: "When I play with friends, I want to…"
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: How should it work? / Как это должно работать?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives / Альтернативы
+      description: Workarounds you use now, or how other programs (ShadowPlay, OBS…) do it. / Как вы обходитесь сейчас или как это сделано в других программах.

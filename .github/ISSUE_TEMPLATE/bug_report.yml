@@ -1,0 +1,83 @@
+name: Bug report / Сообщить об ошибке
+description: Something doesn't work as expected. / Что-то работает не так.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report! You can write in English or Russian.
+        Спасибо за сообщение! Можно писать по-английски или по-русски.
+
+        Please check [existing issues](https://github.com/Doshcanran/vibereplay/issues) first.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened? / Что случилось?
+      description: What did you do, what did you expect, and what happened instead? / Что вы сделали, чего ждали и что произошло?
+      placeholder: |
+        1. Started the buffer
+        2. Pressed Ctrl+Alt+F10
+        3. Expected a clip, got "ffmpeg exited with an error"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: VibeReplay version / Версия VibeReplay
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it? / Как установлена программа?
+      options:
+        - Installer from Releases / Установщик из Releases
+        - Built from source / Собрана из исходников
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version / Версия Windows
+      placeholder: "Windows 11 24H2"
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU and driver / Видеокарта и драйвер
+      placeholder: "RTX 3060, 566.36"
+    validations:
+      required: true
+  - type: dropdown
+    id: encoder
+    attributes:
+      label: Encoder / Кодировщик
+      options:
+        - NVIDIA NVENC
+        - AMD AMF
+        - Intel Quick Sync
+        - CPU (x264 / x265)
+        - Don't know / Не знаю
+  - type: input
+    id: capture
+    attributes:
+      label: Capture settings / Что и как записывалось
+      description: Monitor or window, resolution, FPS, codec, buffer on disk or in RAM, game name. / Монитор или окно, разрешение, FPS, кодек, буфер на диске или в памяти, игра.
+      placeholder: "Window: Counter-Strike 2, 1440p/120, HEVC, RAM buffer"
+  - type: textarea
+    id: log
+    attributes:
+      label: Log / Журнал
+      description: |
+        Copy from "⚙ Settings → Log". If the app crashed, attach `%LOCALAPPDATA%\VibeReplay\crash-*.log`.
+        Скопируйте из «⚙ Настройки → Журнал». Если программа упала, приложите `%LOCALAPPDATA%\VibeReplay\crash-*.log`.
+        Check that it contains nothing private. / Проверьте, что там нет личного.
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else? / Что-то ещё?
+      description: Screenshots, a short clip, other recording software running (OBS, NVIDIA App…). / Скриншоты, короткий ролик, другие программы записи (OBS, NVIDIA App…).

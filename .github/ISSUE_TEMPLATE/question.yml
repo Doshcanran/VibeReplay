@@ -1,0 +1,21 @@
+name: Question / Вопрос
+description: Ask how something works or how to set it up. / Как что-то работает или настраивается.
+title: "[Question]: "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the [README](https://github.com/Doshcanran/vibereplay#readme) first, especially "Troubleshooting".
+        Сначала загляните в [README](https://github.com/Doshcanran/vibereplay/blob/main/README.ru.md), раздел «Если что-то не работает».
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question / Ваш вопрос
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: VibeReplay version, Windows, GPU / Версия, Windows, видеокарта
+      placeholder: "0.1.0, Windows 11, RTX 3060"

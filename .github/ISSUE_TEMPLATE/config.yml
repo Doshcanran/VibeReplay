@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability / Уязвимость
+    url: https://github.com/Doshcanran/vibereplay/security/advisories/new
+    about: Report privately, not in a public issue. / Сообщите приватно, а не в открытом issue.
+  - name: Download the latest version / Скачать последнюю версию
+    url: https://github.com/Doshcanran/vibereplay/releases/latest
+    about: The installer is on the Releases page. / Установщик — на странице Releases.
