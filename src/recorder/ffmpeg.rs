@@ -119,8 +119,18 @@ pub(crate) fn prepare(
     // Вход 0: экран или окно через Windows Graphics Capture. Размер кадра
     // фиксирован: окно вписывается с сохранением пропорций.
     let (w, h) = out_size;
+    // Масштабирование в gfxcapture (scale_aspect) — проход шейдера на каждый
+    // кадр: ~16 % 3D-нагрузки на 3440×1440@60 даже при совпадающем размере.
+    // Если пишется монитор ровно в его разрешении, масштабировать нечего —
+    // режим crop даёт тот же кадр за ~2 % (замер).
+    let native = target.window.is_none()
+        && sources::monitors()
+            .iter()
+            .find(|m| m.handle == target.monitor)
+            .is_some_and(|m| (m.width & !1, m.height & !1) == (w, h));
+    let resize = if native { "crop" } else { "scale_aspect" };
     cmd.args(["-f", "lavfi", "-i"]).arg(format!(
-        "gfxcapture={}:max_framerate={}:width={w}:height={h}:resize_mode=scale_aspect:capture_cursor=1{}",
+        "gfxcapture={}:max_framerate={}:width={w}:height={h}:resize_mode={resize}:capture_cursor=1{}",
         target.arg,
         s.fps,
         if ten_bit { ":output_fmt=10bit" } else { "" }
