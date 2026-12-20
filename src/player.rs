@@ -442,4 +442,65 @@ mod tests {
         println!("other track: pos {:.2}, frames {f}", p.position());
         assert!(f > 5);
     }
+
+    /// Синхронность плеера: ролик со вспышкой и писком раз в секунду
+    /// (VIBEREPLAY_TEST_SYNC). Время вспышки — когда плеер выдаёт яркий кадр,
+    /// время писка — когда он появляется в loopback-захвате звуковой карты.
+    /// cargo test --release player_sync -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn player_sync() {
+        let path = std::env::var("VIBEREPLAY_TEST_SYNC").expect("укажите файл");
+        let ff = crate::config::resolve_ffmpeg("ffmpeg");
+        let (feed, _st) = crate::audio::start_system_ex(false).unwrap();
+        let mut p = super::Player::open(std::path::Path::new(&path), &ff).unwrap();
+        p.set_volume(1.0);
+        let t0 = std::time::Instant::now();
+        let (mut flashes, mut beeps) = (Vec::new(), Vec::new());
+        let (mut bright, mut loud) = (false, false);
+        while t0.elapsed().as_secs_f64() < 9.0 {
+            p.tick();
+            if let Some((px, fresh)) = p.frame.as_mut() {
+                if *fresh {
+                    *fresh = false;
+                    let n = px.len() / 4;
+                    let sum: u64 = px.chunks_exact(4).step_by(97).map(|c| c[1] as u64).sum();
+                    let b = sum as f64 / (n / 97).max(1) as f64 > 150.0;
+                    if b && !bright {
+                        flashes.push(t0.elapsed().as_secs_f64());
+                    }
+                    bright = b;
+                }
+            }
+            while let Ok(chunk) = feed.rx.try_recv() {
+                // Доля энергии на 1 кГц (Гёрцель по моно-сумме): посторонние
+                // звуки системы писк не путают.
+                let ch = feed.channels as usize;
+                let mono: Vec<f32> = chunk
+                    .chunks_exact(4 * ch)
+                    .map(|f| f.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).sum::<f32>())
+                    .collect();
+                let w = 2.0 * std::f32::consts::PI * 1000.0 / feed.sample_rate as f32;
+                let (mut s1, mut s2) = (0f32, 0f32);
+                for x in &mono {
+                    let s0 = x + 2.0 * w.cos() * s1 - s2;
+                    s2 = s1;
+                    s1 = s0;
+                }
+                let tone = (s1 * s1 + s2 * s2 - 2.0 * w.cos() * s1 * s2) / (mono.len().max(1) as f32).powi(2);
+                let total = mono.iter().map(|x| x * x).sum::<f32>() / mono.len().max(1) as f32;
+                let l = tone > 0.3 * total && tone > 1e-7;
+                if l && !loud {
+                    beeps.push(t0.elapsed().as_secs_f64());
+                }
+                loud = l;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        println!("flashes {flashes:.2?}");
+        println!("beeps   {beeps:.2?}");
+        let d: Vec<f64> = flashes.iter().filter_map(|f| beeps.iter().find(|b| (*b - f).abs() < 0.6).map(|b| b - f)).collect();
+        println!("beep minus flash: {d:.3?}");
+    }
+
 }

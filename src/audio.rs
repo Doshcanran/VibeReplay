@@ -213,27 +213,35 @@ where
     // пакеты, и звук отстаёт от реального времени всё сильнее (замер: 0,4 с за
     // 4 мин, 3,7 с за 17 мин). ffmpeg не пускает видео вперёд звука и
     // придерживает захват, а тот хранит лишь 2 кадра — в ролике 45 → 4 кадра/с
-    // к 10-й минуте. Поэтому пропавшее время досыпаем тишиной — здесь, у
-    // устройства, а не у канала в ffmpeg: там простой из-за самого ffmpeg
-    // (например, неподвижный экран) приняли бы за потерю.
+    // к 10-й минуте. Поэтому пропавшее время досыпаем тишиной.
+    //
+    // Считаем по метке времени захвата каждого пакета (QPC от WASAPI), а не по
+    // моменту колбэка: под нагрузкой пакеты часто приходят с опозданием пачкой,
+    // и по времени колбэка опоздание принималось за потерю — досыпанная тишина
+    // плюс пришедший потом звук сдвигали весь звук на секунды позже картинки.
+    // И не у канала в ffmpeg: там простой самого ffmpeg приняли бы за потерю.
     let channels = sc.channels.max(1) as usize;
     let rate = sc.sample_rate as f64;
-    let mut t0: Option<std::time::Instant> = None;
+    let mut c0: Option<cpal::StreamInstant> = None;
     let mut sent: u64 = 0; // кадров (сэмплов на канал) с начала
-    const LAG_FRAMES_SEC: f64 = 0.06;
+    let lag = (0.06 * rate) as u64; // дрожание меток — не потеря
+    let ahead = (0.25 * rate) as u64;
     Ok(device.build_input_stream(
         sc,
-        move |data: &[T], _: &cpal::InputCallbackInfo| {
+        move |data: &[T], info: &cpal::InputCallbackInfo| {
             // Затвор PTT: плавно (≈10 мс) открываем/закрываем, без щелчков.
             let target = if gated && PTT_ENABLED.load(Ordering::Relaxed) && !PTT_OPEN.load(Ordering::Relaxed) { 0.0 } else { 1.0 };
             let mut peak = 0f32;
             let frames = (data.len() / channels) as u64;
-            let now = std::time::Instant::now();
-            let start = *t0.get_or_insert(now);
-            // К концу этого пакета должно было прийти столько кадров.
-            let expect = (now.duration_since(start).as_secs_f64() * rate) as u64;
-            let lag = (LAG_FRAMES_SEC * rate) as u64;
-            let pad = expect.saturating_sub(sent + frames + lag);
+            let cap = info.timestamp().capture;
+            let start = *c0.get_or_insert(cap);
+            // Где должен начинаться этот пакет по времени его захвата.
+            let at = (cap.duration_since(start).as_secs_f64() * rate) as u64;
+            let pad = at.saturating_sub(sent + lag);
+            if sent > at + ahead {
+                // Звука больше, чем прошло времени (сбой меток) — пакет лишний.
+                return;
+            }
             sent += pad + frames;
             let mut bytes = Vec::with_capacity((pad as usize * channels + data.len()) * 4);
             bytes.resize(pad as usize * channels * 4, 0);
