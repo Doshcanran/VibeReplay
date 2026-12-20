@@ -45,6 +45,10 @@ pub struct Player {
     pub tracks: Vec<String>,
     pub track: usize,
     pub size: (u32, u32),
+    /// Исходный размер видео.
+    native: (u32, u32),
+    /// Новый размер под окно и с какого момента он не меняется (см. fit_to).
+    pending_size: Option<((u32, u32), Instant)>,
     pub playing: bool,
     pub volume: f32,
     ffmpeg: String,
@@ -64,6 +68,9 @@ pub struct Player {
     /// на 3440×1440 ffmpeg декодирует от ключевого кадра до ~1 с, и без
     /// ожидания звук и часы убегали бы вперёд картинки.
     waiting: Option<Instant>,
+    /// Диагностика: VIBEREPLAY_PLAYER_LOG=<файл> — раз в секунду пишет часы,
+    /// метку показанного кадра и состояние звука.
+    debug: Option<(std::fs::File, Instant, Instant, f64)>,
 }
 
 impl Player {
@@ -87,12 +94,9 @@ impl Player {
         let duration: f64 = probe(&["-show_entries", "format=duration", "-of", "csv=p=0"]).parse().unwrap_or(0.0);
         let dims = probe(&["-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x"]);
         let (vw, vh) = dims.split_once('x').and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))).unwrap_or((1920, 1080));
-        // Кадры — в исходном разрешении (до 4K): уменьшенные до 1280×720 и
-        // растянутые обратно на окно, они давали мыло на любом тексте.
-        // Декодирование 3440×1440 в RGBA при 30 кадрах/с — ~1,6× реального
-        // времени на i7-9700KF.
-        let k = (3840.0 / vw as f64).min(2160.0 / vh as f64).min(1.0);
-        let size = (((vw as f64 * k) as u32) & !1, ((vh as f64 * k) as u32) & !1);
+        // Начальный размер — под окно плеера по умолчанию; дальше его
+        // подгоняет fit_to под фактический размер картинки на экране.
+        let size = fit((vw, vh), 1000.0, 584.0);
         let tracks: Vec<String> = probe(&["-select_streams", "a", "-show_entries", "stream_tags=title", "-of", "csv=p=0"])
             .lines()
             .enumerate()
@@ -104,6 +108,8 @@ impl Player {
             tracks,
             track: 0,
             size,
+            native: (vw, vh),
+            pending_size: None,
             playing: true,
             volume: 1.0,
             ffmpeg: ffmpeg.to_string(),
@@ -117,6 +123,9 @@ impl Player {
             wall_acc: 0.0,
             ended: false,
             waiting: None,
+            debug: std::env::var_os("VIBEREPLAY_PLAYER_LOG")
+                .and_then(|p| std::fs::OpenOptions::new().create(true).append(true).open(p).ok())
+                .map(|f| (f, Instant::now(), Instant::now(), 0.0)),
         };
         p.start(0.0);
         Ok(p)
@@ -133,6 +142,31 @@ impl Player {
             None => self.base + self.wall_acc + self.wall.map_or(0.0, |w| w.elapsed().as_secs_f64()),
         };
         t.min(self.duration.max(0.0))
+    }
+
+    /// Подгоняет размер декодируемых кадров под картинку на экране
+    /// (`w`×`h` физических пикселей). Кадры крупнее экрана только тратят
+    /// процессор: 3440×1440 в окне не успевали декодироваться, и картинка
+    /// отставала от звука на секунду. Мельче — мыло (так было при 1280×720).
+    /// Новый размер применяется, когда окно не меняется 0,3 с.
+    pub fn fit_to(&mut self, w: f32, h: f32) {
+        let want = fit(self.native, w, h);
+        let close = |a: u32, b: u32| (a as f32 - b as f32).abs() <= (b as f32 * 0.05).max(8.0);
+        if close(want.0, self.size.0) && close(want.1, self.size.1) {
+            self.pending_size = None;
+            return;
+        }
+        match self.pending_size {
+            Some((p, since)) if p == want => {
+                if since.elapsed().as_secs_f64() >= 0.3 {
+                    self.pending_size = None;
+                    self.size = want;
+                    let t = self.position();
+                    self.start(t);
+                }
+            }
+            _ => self.pending_size = Some((want, Instant::now())),
+        }
     }
 
     pub fn toggle(&mut self) {
@@ -217,12 +251,44 @@ impl Player {
                 }
             }
             match self.next.take() {
-                Some((ts, px)) if ts <= now => self.frame = Some((px, true)),
+                Some((ts, px)) if ts <= now => {
+                    if let Some(d) = self.debug.as_mut() {
+                        d.3 = ts;
+                    }
+                    self.frame = Some((px, true))
+                }
                 Some(f) => {
                     self.next = Some(f);
                     break;
                 }
                 None => break,
+            }
+        }
+        if let Some((f, opened, last, shown)) = self.debug.as_mut() {
+            if last.elapsed().as_secs_f64() >= 1.0 {
+                *last = Instant::now();
+                use std::io::Write;
+                let (played, delay, queued) = match &self.audio {
+                    Some((b, _, rate)) => (
+                        b.played.load(Ordering::Relaxed) as f64 / *rate as f64,
+                        b.delay_us.load(Ordering::Relaxed) as f64 / 1e6,
+                        b.q.lock().map(|q| q.len()).unwrap_or(0),
+                    ),
+                    None => (-1.0, 0.0, 0),
+                };
+                let _ = writeln!(
+                    f,
+                    "t={:.2} base={:.2} pos={:.3} shown_frame={:.3} played={:.3} delay={:.3} queued={} playing={} audio={}",
+                    opened.elapsed().as_secs_f64(),
+                    self.base,
+                    now,
+                    shown,
+                    played,
+                    delay,
+                    queued,
+                    self.playing,
+                    self.audio.is_some()
+                );
             }
         }
         if now >= self.duration && self.duration > 0.0 {
@@ -259,7 +325,11 @@ impl Player {
         let (w, h) = self.size;
         if let Ok(mut c) = Command::new(&self.ffmpeg)
             .creation_flags(CREATE_NO_WINDOW)
-            .args(["-v", "error", "-ss", &format!("{at:.3}"), "-i"])
+            // Аппаратное декодирование: HEVC 4:4:4 3440×1440@60 процессор
+            // декодирует лишь ~1,5× реального времени — в окне плеера картинка
+            // отставала от звука. NVDEC (NVIDIA) или D3D11; что карта не умеет
+            // (H.264 4:4:4 — никто), ffmpeg сам декодирует процессором.
+            .args(["-v", "error", "-hwaccel", hwaccel(), "-ss", &format!("{at:.3}"), "-i"])
             .arg(&self.path)
             .args(["-map", "0:v:0", "-vf", &format!("fps={FPS},scale={w}:{h}:threads=0"), "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"])
             .stdin(Stdio::null())
@@ -362,6 +432,18 @@ impl Player {
         self.procs.push(c);
         self.audio = Some((buf, stream, rate));
     }
+}
+
+fn hwaccel() -> &'static str {
+    if crate::gpu::auto_encoder() == crate::gpu::Encoder::Nvenc { "cuda" } else { "d3d11va" }
+}
+
+/// Размер кадров: вписанный в `w`×`h` с сохранением пропорций, не больше
+/// исходного, чётные стороны.
+fn fit(native: (u32, u32), w: f32, h: f32) -> (u32, u32) {
+    let (vw, vh) = (native.0.max(2) as f64, native.1.max(2) as f64);
+    let k = (w.max(64.0) as f64 / vw).min(h.max(36.0) as f64 / vh).min(1.0);
+    ((((vw * k) as u32) & !1).max(2), (((vh * k) as u32) & !1).max(2))
 }
 
 /// Колбэк звуковой карты: отдаём сэмплы из очереди и двигаем часы.

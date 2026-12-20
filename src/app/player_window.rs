@@ -52,9 +52,22 @@ impl App {
                 }
                 pl.tick();
                 if let Some((px, fresh)) = pl.frame.as_mut() {
+                    // Кадр от прежнего размера (окно только что изменилось) — пропускаем.
+                    if *fresh && px.len() != pl.size.0 as usize * pl.size.1 as usize * 4 {
+                        *fresh = false;
+                    }
                     if *fresh {
                         *fresh = false;
-                        let img = egui::ColorImage::from_rgba_unmultiplied([pl.size.0 as usize, pl.size.1 as usize], px);
+                        // Кадры непрозрачные (alpha = 255) — байты RGBA и есть Color32,
+                        // без попиксельного пересчёта (5 Мпикс × 30 раз в секунду).
+                        let bytes = std::mem::take(px);
+                        let mut bytes = std::mem::ManuallyDrop::new(bytes);
+                        let (ptr, len, cap) = (bytes.as_mut_ptr(), bytes.len(), bytes.capacity());
+                        debug_assert!(len % 4 == 0 && cap % 4 == 0);
+                        // SAFETY: Color32 — repr(C) [u8; 4] с выравниванием 1; длина и
+                        // ёмкость кратны 4 (кадр — w*h*4 байт, vec![0; n]).
+                        let pixels = unsafe { Vec::from_raw_parts(ptr as *mut Color32, len / 4, cap / 4) };
+                        let img = egui::ColorImage::new([pl.size.0 as usize, pl.size.1 as usize], pixels);
                         match tex {
                             Some(t) => t.set(img, egui::TextureOptions::LINEAR),
                             None => *tex = Some(ctx.load_texture("player", img, egui::TextureOptions::LINEAR)),
@@ -67,6 +80,8 @@ impl App {
                     let controls_h = 56.0;
                     let video = egui::Rect::from_min_max(full.min, egui::pos2(full.max.x, full.max.y - controls_h));
                     // Картинка вписывается с сохранением пропорций; клик — пауза.
+                    let ppp = ui.ctx().pixels_per_point();
+                    pl.fit_to(video.width() * ppp, video.height() * ppp);
                     let (vw, vh) = (pl.size.0 as f32, pl.size.1 as f32);
                     let k = (video.width() / vw).min(video.height() / vh);
                     let r = egui::Rect::from_center_size(video.center(), Vec2::new(vw * k, vh * k));

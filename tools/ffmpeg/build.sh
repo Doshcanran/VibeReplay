@@ -22,6 +22,8 @@ cd "${FFSRC:?укажите FFSRC=путь к исходникам ffmpeg}"
 FILTERS=gfxcapture,ddagrab,anullsrc,sine,testsrc2,volume,highpass,afftdn,aresample,aformat,asplit,anull,anullsink,amix,hwdownload,hwmap,hwupload,format,aformat,fps,scale,pad,null,copy,trim,atrim,setpts,asetpts,buffer,buffersink,abuffer,abuffersink
 ENCODERS=h264_nvenc,hevc_nvenc,h264_amf,hevc_amf,h264_qsv,hevc_qsv,libx264,libx265,aac,rawvideo,pcm_f32le,wrapped_avframe,pcm_s16le
 DECODERS=h264,hevc,aac,rawvideo,wrapped_avframe,pcm_f32le,pcm_f64le,pcm_s16le,pcm_s32le,pcm_u8
+# Аппаратное декодирование (nvdec, d3d11va) — для встроенного плеера: HEVC 4:4:4
+# 3440×1440@60 процессором декодируется лишь ~1,5× реального времени.
 # Внимание: сырой звук в configure зовётся pcm_f32le, хотя в командной строке это -f f32le.
 MUXERS=segment,mpegts,mp4,mov,matroska,null,rawvideo,pcm_f32le
 DEMUXERS=mpegts,mov,matroska,pcm_f32le,rawvideo
@@ -43,6 +45,7 @@ BSFS=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,extract_extradata,null
   --enable-libx264 --enable-libx265 \
   --enable-protocol=file,pipe \
   --enable-indev=lavfi \
+  --enable-nvdec --enable-hwaccel=h264_nvdec,hevc_nvdec,h264_d3d11va,hevc_d3d11va,h264_d3d11va2,hevc_d3d11va2 \
   --enable-filter=$FILTERS \
   --enable-encoder=$ENCODERS \
   --enable-decoder=$DECODERS \

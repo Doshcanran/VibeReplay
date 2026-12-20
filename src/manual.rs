@@ -165,6 +165,7 @@ mod tests {
         s.window_exe = env("VIBEREPLAY_TEST_EXE", "ffplay.exe");
         s.window_title = env("VIBEREPLAY_TEST_TITLE", "");
         s.fps = 60;
+        s.codec = env("VIBEREPLAY_TEST_CODEC", "h264");
         s.bitrate = 50;
         s.system_audio = env("VIBEREPLAY_TEST_SYS", "1") == "1";
         s.mic = env("VIBEREPLAY_TEST_MIC", "1") == "1";
