@@ -244,6 +244,15 @@ pub(crate) fn prepare(
         Encoder::Qsv => cmd.args(["-preset", "medium"]),
         Encoder::Cpu => cmd.args(["-preset", "veryfast"]),
     };
+    if s.low_memory {
+        // Экономия памяти: B-кадры и задержка вывода держат в памяти очередь
+        // кадров. Замер (NVENC, 3440×1440@60): ffmpeg 344 → 145 МБ рабочего
+        // набора, 930 → 396 МБ выделенной памяти. Сжатие ~5–10 % хуже.
+        cmd.args(["-bf", "0"]);
+        if enc == Encoder::Nvenc {
+            cmd.args(["-surfaces", "4", "-delay", "0"]);
+        }
+    }
     if ten_bit {
         cmd.args(["-profile:v", "main10"]);
         if hdr {

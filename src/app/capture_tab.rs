@@ -353,6 +353,10 @@ impl App {
                 ui.label(warn(t("⚠ Кодирование процессором заметно нагружает ПК", "⚠ CPU encoding noticeably loads the PC")));
             }
             ui.checkbox(&mut c.ten_bit, t("10 бит / HDR (HEVC Main10)", "10-bit / HDR (HEVC Main10)"));
+            ui.checkbox(&mut c.low_memory, t("Экономия памяти (без B-кадров)", "Save memory (no B-frames)")).on_hover_text(t(
+                "ffmpeg записи занимает примерно вдвое меньше оперативной памяти; при том же битрейте сжатие на 5–10 % хуже.",
+                "The recording ffmpeg uses about half the RAM; compression is 5–10% less efficient at the same bitrate.",
+            ));
             if c.ten_bit {
                 ui.label(muted(if base_hdr {
                     t(

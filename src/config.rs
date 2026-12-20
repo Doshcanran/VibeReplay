@@ -99,6 +99,9 @@ pub struct Settings {
     pub record_hotkey: String,
     /// 10-битное видео (HEVC Main10); на HDR-мониторе — с HDR-метками.
     pub ten_bit: bool,
+    /// Экономия памяти: без B-кадров и с минимальной очередью кодировщика.
+    /// ffmpeg записи берёт примерно вдвое меньше памяти, сжатие чуть хуже.
+    pub low_memory: bool,
     /// «Нажми, чтобы говорить»: микрофон пишется только пока зажата клавиша.
     pub ptt: bool,
     /// Клавиша PTT: буква/F-клавиша или mouse4 / mouse5 / mouse3.
@@ -157,6 +160,7 @@ impl Default for Settings {
             manual_dir: PathBuf::new(),
             record_hotkey: "ctrl+alt+f9".into(),
             ten_bit: false,
+            low_memory: false,
             ptt: false,
             ptt_key: "mouse4".into(),
             noise_suppression: false,
