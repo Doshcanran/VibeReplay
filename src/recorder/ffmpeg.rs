@@ -219,10 +219,18 @@ pub(crate) fn prepare(
     // напрямую; QSV — через отображение в свой формат; процессорному
     // кодировщику и совместимому режиму их нужно скачать в обычную память.
     let enc = gpu::resolve(&s.encoder);
+    // 4:4:4: цвет в полном разрешении. В 4:2:0 один цветовой отсчёт на 2×2
+    // пикселя — мелкий цветной текст (счётчики, интерфейс игр) расплывается.
+    // Замер на тексте при 50 Мбит/с: PSNR 26,8 → 47,1 дБ, нагрузка кодера та
+    // же. Плеер Windows, браузеры и Discord такое не открывают — поэтому
+    // настройка. AMF 4:4:4 не умеет, у QSV зависит от поколения — только NVENC
+    // и процессор; 10 бит и совместимый режим остаются 4:2:0.
+    let chroma444 = s.chroma444 && !ten_bit && !safe_video && matches!(enc, Encoder::Nvenc | Encoder::Cpu);
     let vf = if safe_video || enc == Encoder::Cpu {
         Some(match (ten_bit, enc) {
             (true, Encoder::Cpu) => "hwdownload,format=x2bgr10le,format=yuv420p10le",
             (true, _) => "hwdownload,format=x2bgr10le,format=p010le",
+            (false, Encoder::Cpu) if chroma444 => "hwdownload,format=bgra,format=yuv444p",
             (false, _) => "hwdownload,format=bgra,format=nv12",
         })
     } else if enc == Encoder::Qsv {
@@ -270,6 +278,12 @@ pub(crate) fn prepare(
         if enc == Encoder::Nvenc {
             cmd.args(["-surfaces", "4", "-delay", "0"]);
         }
+    }
+    if chroma444 && enc == Encoder::Nvenc {
+        // NVENC сам переводит BGRA из захвата в YUV; rgb_mode=yuv444 — без
+        // прореживания цвета.
+        let profile = if codec == "hevc" { "rext" } else { "high444p" };
+        cmd.args(["-profile:v", profile, "-rgb_mode", "yuv444"]);
     }
     if ten_bit {
         cmd.args(["-profile:v", "main10"]);

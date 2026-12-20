@@ -353,6 +353,16 @@ impl App {
                 ui.label(warn(t("⚠ Кодирование процессором заметно нагружает ПК", "⚠ CPU encoding noticeably loads the PC")));
             }
             ui.checkbox(&mut c.ten_bit, t("10 бит / HDR (HEVC Main10)", "10-bit / HDR (HEVC Main10)"));
+            ui.add_enabled_ui(!c.ten_bit && matches!(crate::gpu::resolve(&c.encoder), Encoder::Nvenc | Encoder::Cpu), |ui| {
+                ui.checkbox(&mut c.chroma444, t("Чёткий цвет (4:4:4)", "Sharp color (4:4:4)")).on_hover_text(t(
+                    "Цвет в полном разрешении: цветной текст и мелкие детали не расплываются. Нагрузка та же. \
+                     Такие ролики открывают VLC, mpv и встроенный плеер, но не плеер Windows, браузеры и Discord. \
+                     Только NVIDIA и запись процессором; с 10 битами не сочетается.",
+                    "Full-resolution color: colored text and fine detail stay sharp. Same load. \
+                     VLC, mpv and the built-in player open such clips; the Windows player, browsers and Discord do not. \
+                     NVIDIA and CPU encoding only; not combined with 10-bit.",
+                ));
+            });
             ui.checkbox(&mut c.low_memory, t("Экономия памяти (без B-кадров)", "Save memory (no B-frames)")).on_hover_text(t(
                 "ffmpeg записи занимает примерно вдвое меньше оперативной и видеопамяти. Качество то же, но ролики на 20–40 % крупнее.",
                 "The recording ffmpeg uses about half the RAM and VRAM. Same quality, but clips are 20–40% larger.",

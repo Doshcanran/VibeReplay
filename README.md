@@ -27,7 +27,11 @@ English and Russian interface.
   monitor. The source switches **without a pause** and without losing the buffer.
 * **Quality**: presets, resolution (scaled on the GPU), FPS, bitrate,
   H.264 or HEVC, 10-bit / HDR10. Hardware encoding: **NVIDIA NVENC, AMD AMF,
-  Intel Quick Sync** (picked automatically) or the CPU.
+  Intel Quick Sync** (picked automatically) or the CPU. **Sharp color (4:4:4)**
+  keeps color at full resolution, so colored text and fine detail stay crisp
+  (on by default; NVIDIA and CPU). VLC, mpv and the built-in player open such
+  clips, but the Windows player, browsers and Discord do not; turn the setting
+  off for those.
 * **Separate audio tracks**: mix, system sound, microphone and **individual
   apps** (e.g. Discord, so your friends' voices get their own track; one app can
   also be removed from the system sound). Any track can be muted later in your

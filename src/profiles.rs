@@ -19,7 +19,7 @@ const KEYS: &[&str] = &[
     "seconds", "length_minutes", "fps", "bitrate", "codec", "encoder", "resolution", "ten_bit",
     "capture_window", "window_exe", "window_title", "monitor", "fallback_monitor",
     "system_audio", "system_volume", "mic", "mic_device", "mic_volume", "separate_tracks",
-    "noise_suppression", "app_tracks", "preview", "low_memory",
+    "noise_suppression", "app_tracks", "preview", "low_memory", "chroma444",
 ];
 
 /// Снимок настроек записи.

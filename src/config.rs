@@ -102,6 +102,9 @@ pub struct Settings {
     /// Экономия памяти: без B-кадров и с минимальной очередью кодировщика.
     /// ffmpeg записи берёт примерно вдвое меньше памяти, сжатие чуть хуже.
     pub low_memory: bool,
+    /// Цвет в полном разрешении (4:4:4) вместо 4:2:0: чёткий цветной текст и
+    /// мелкие детали. Только NVENC и процессор; не всякий плеер такое откроет.
+    pub chroma444: bool,
     /// «Нажми, чтобы говорить»: микрофон пишется только пока зажата клавиша.
     pub ptt: bool,
     /// Клавиша PTT: буква/F-клавиша или mouse4 / mouse5 / mouse3.
@@ -161,6 +164,7 @@ impl Default for Settings {
             record_hotkey: "ctrl+alt+f9".into(),
             ten_bit: false,
             low_memory: false,
+            chroma444: true,
             ptt: false,
             ptt_key: "mouse4".into(),
             noise_suppression: false,
