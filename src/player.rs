@@ -1,0 +1,394 @@
+//! Встроенный плеер: картинка и звук декодируются двумя ffmpeg в фоне,
+//! звук играет через cpal и служит часами, кадры показываются по этим часам.
+//! Перемотка = перезапуск декодирования с нужной секунды.
+
+use std::collections::VecDeque;
+use std::io::Read;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Instant;
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+
+use crate::recorder::CREATE_NO_WINDOW;
+
+/// Частота кадров предпросмотра (достаточно для просмотра, экономит CPU).
+const FPS: f64 = 30.0;
+
+/// Общий буфер звука между ffmpeg и звуковой картой.
+struct AudioBuf {
+    q: Mutex<VecDeque<f32>>,
+    cv: Condvar,
+    /// Сколько кадров (сэмплов на канал) уже проиграно с начала декодирования.
+    played: AtomicU64,
+    paused: AtomicBool,
+    volume: AtomicU32,
+    stop: AtomicBool,
+}
+
+pub struct Player {
+    pub path: PathBuf,
+    pub duration: f64,
+    /// Названия звуковых дорожек.
+    pub tracks: Vec<String>,
+    pub track: usize,
+    pub size: (u32, u32),
+    pub playing: bool,
+    pub volume: f32,
+    ffmpeg: String,
+    /// С какой секунды идёт текущее декодирование.
+    base: f64,
+    procs: Vec<Child>,
+    frames: Option<Receiver<(f64, Vec<u8>)>>,
+    next: Option<(f64, Vec<u8>)>,
+    /// Последний показанный кадр (новый — `true`, пока UI его не забрал).
+    pub frame: Option<(Vec<u8>, bool)>,
+    audio: Option<(Arc<AudioBuf>, cpal::Stream, u32)>,
+    /// Часы без звука: момент старта и накопленное время.
+    wall: Option<Instant>,
+    wall_acc: f64,
+    ended: bool,
+}
+
+impl Player {
+    pub fn open(path: &Path, ffmpeg: &str) -> anyhow::Result<Self> {
+        let ffprobe = Path::new(ffmpeg)
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("ffmpeg.exe"))
+            .then(|| Path::new(ffmpeg).with_file_name("ffprobe.exe").to_string_lossy().into_owned())
+            .unwrap_or_else(|| "ffprobe".into());
+        let probe = |args: &[&str]| -> String {
+            Command::new(&ffprobe)
+                .creation_flags(CREATE_NO_WINDOW)
+                .args(["-v", "error"])
+                .args(args)
+                .arg(path)
+                .stdin(Stdio::null())
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_default()
+        };
+        let duration: f64 = probe(&["-show_entries", "format=duration", "-of", "csv=p=0"]).parse().unwrap_or(0.0);
+        let dims = probe(&["-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x"]);
+        let (vw, vh) = dims.split_once('x').and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?))).unwrap_or((1920, 1080));
+        // Предпросмотр не больше 1280 по ширине и 720 по высоте, чётные стороны.
+        let k = (1280.0 / vw as f64).min(720.0 / vh as f64).min(1.0);
+        let size = (((vw as f64 * k) as u32) & !1, ((vh as f64 * k) as u32) & !1);
+        let tracks: Vec<String> = probe(&["-select_streams", "a", "-show_entries", "stream_tags=title", "-of", "csv=p=0"])
+            .lines()
+            .enumerate()
+            .map(|(i, l)| if l.trim().is_empty() { format!("{} {}", crate::i18n::t("Дорожка", "Track"), i + 1) } else { l.trim().to_string() })
+            .collect();
+        let mut p = Player {
+            path: path.to_path_buf(),
+            duration,
+            tracks,
+            track: 0,
+            size,
+            playing: true,
+            volume: 1.0,
+            ffmpeg: ffmpeg.to_string(),
+            base: 0.0,
+            procs: Vec::new(),
+            frames: None,
+            next: None,
+            frame: None,
+            audio: None,
+            wall: None,
+            wall_acc: 0.0,
+            ended: false,
+        };
+        p.start(0.0);
+        Ok(p)
+    }
+
+    /// Текущая позиция, секунд.
+    pub fn position(&self) -> f64 {
+        let t = match &self.audio {
+            Some((buf, _, rate)) => self.base + buf.played.load(Ordering::Relaxed) as f64 / *rate as f64,
+            None => self.base + self.wall_acc + self.wall.map_or(0.0, |w| w.elapsed().as_secs_f64()),
+        };
+        t.min(self.duration.max(0.0))
+    }
+
+    pub fn toggle(&mut self) {
+        if self.ended {
+            self.seek(0.0);
+            self.set_playing(true);
+        } else {
+            self.set_playing(!self.playing);
+        }
+    }
+
+    pub fn set_playing(&mut self, on: bool) {
+        self.playing = on;
+        if let Some((buf, _, _)) = &self.audio {
+            buf.paused.store(!on, Ordering::Relaxed);
+        }
+        if on {
+            self.wall.get_or_insert_with(Instant::now);
+        } else if let Some(w) = self.wall.take() {
+            self.wall_acc += w.elapsed().as_secs_f64();
+        }
+    }
+
+    pub fn set_volume(&mut self, v: f32) {
+        self.volume = v;
+        if let Some((buf, _, _)) = &self.audio {
+            buf.volume.store(v.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    pub fn set_track(&mut self, i: usize) {
+        self.track = i;
+        let t = self.position();
+        self.seek(t);
+    }
+
+    pub fn seek(&mut self, t: f64) {
+        let t = t.clamp(0.0, (self.duration - 0.05).max(0.0));
+        self.ended = false;
+        self.start(t);
+    }
+
+    /// Вызывается каждый кадр UI: берёт кадр, соответствующий часам.
+    pub fn tick(&mut self) {
+        if !self.playing {
+            return;
+        }
+        let now = self.position();
+        let Some(rx) = &self.frames else { return };
+        loop {
+            if self.next.is_none() {
+                match rx.try_recv() {
+                    Ok(f) => self.next = Some(f),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        // Кадры кончились — конец ролика.
+                        if now >= self.duration - 0.2 || self.audio.is_none() {
+                            self.ended = true;
+                            self.set_playing(false);
+                        }
+                        break;
+                    }
+                }
+            }
+            match self.next.take() {
+                Some((ts, px)) if ts <= now => self.frame = Some((px, true)),
+                Some(f) => {
+                    self.next = Some(f);
+                    break;
+                }
+                None => break,
+            }
+        }
+        if now >= self.duration && self.duration > 0.0 {
+            self.ended = true;
+            self.set_playing(false);
+        }
+    }
+
+    pub fn ended(&self) -> bool {
+        self.ended
+    }
+
+    fn stop_decoders(&mut self) {
+        if let Some((buf, _, _)) = self.audio.take() {
+            buf.stop.store(true, Ordering::Relaxed);
+            buf.cv.notify_all();
+        }
+        for mut c in self.procs.drain(..) {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        self.frames = None;
+        self.next = None;
+    }
+
+    fn start(&mut self, at: f64) {
+        self.stop_decoders();
+        self.base = at;
+        self.wall_acc = 0.0;
+        self.wall = self.playing.then(Instant::now);
+
+        // Видео: сырые RGBA-кадры фиксированного размера.
+        let (w, h) = self.size;
+        if let Ok(mut c) = Command::new(&self.ffmpeg)
+            .creation_flags(CREATE_NO_WINDOW)
+            .args(["-v", "error", "-ss", &format!("{at:.3}"), "-i"])
+            .arg(&self.path)
+            .args(["-map", "0:v:0", "-vf", &format!("fps={FPS},scale={w}:{h}"), "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            let mut out = c.stdout.take().unwrap();
+            let (tx, rx) = sync_channel::<(f64, Vec<u8>)>(6);
+            let frame_len = (w * h * 4) as usize;
+            std::thread::spawn(move || {
+                let mut n = 0u64;
+                loop {
+                    let mut px = vec![0u8; frame_len];
+                    if out.read_exact(&mut px).is_err() {
+                        break;
+                    }
+                    if tx.send((at + n as f64 / FPS, px)).is_err() {
+                        break;
+                    }
+                    n += 1;
+                    if let Some(c) = crate::status::ctx() {
+                        c.request_repaint();
+                    }
+                }
+            });
+            self.frames = Some(rx);
+            self.procs.push(c);
+        }
+
+        // Звук: в формате устройства вывода (ffmpeg сам пересчитает частоту и каналы).
+        if self.tracks.is_empty() {
+            return;
+        }
+        let Some(dev) = cpal::default_host().default_output_device() else { return };
+        let Ok(cfg) = dev.default_output_config() else { return };
+        let (rate, ch) = (cfg.sample_rate(), cfg.channels());
+        let buf = Arc::new(AudioBuf {
+            q: Mutex::new(VecDeque::new()),
+            cv: Condvar::new(),
+            played: AtomicU64::new(0),
+            paused: AtomicBool::new(!self.playing),
+            volume: AtomicU32::new(self.volume.to_bits()),
+            stop: AtomicBool::new(false),
+        });
+        let Ok(mut c) = Command::new(&self.ffmpeg)
+            .creation_flags(CREATE_NO_WINDOW)
+            .args(["-v", "error", "-ss", &format!("{at:.3}"), "-i"])
+            .arg(&self.path)
+            .args(["-map", &format!("0:a:{}", self.track), "-ar", &rate.to_string(), "-ac", &ch.to_string()])
+            .args(["-f", "f32le", "pipe:1"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            return;
+        };
+        let mut out = c.stdout.take().unwrap();
+        let feed = buf.clone();
+        let limit = rate as usize * ch as usize; // ≤ 1 с в очереди
+        std::thread::spawn(move || {
+            let mut chunk = vec![0u8; 16384];
+            loop {
+                let Ok(n) = out.read(&mut chunk) else { break };
+                if n == 0 || feed.stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let mut q = feed.q.lock().unwrap();
+                while q.len() > limit && !feed.stop.load(Ordering::Relaxed) {
+                    q = feed.cv.wait(q).unwrap();
+                }
+                q.extend(chunk[..n / 4 * 4].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])));
+            }
+        });
+        let play = buf.clone();
+        let chn = ch as usize;
+        let stream = match cfg.sample_format() {
+            cpal::SampleFormat::F32 => dev.build_output_stream(
+                cfg.config(),
+                move |data: &mut [f32], _: &cpal::OutputCallbackInfo| fill(&play, data, chn),
+                |_| {},
+                None,
+            ),
+            _ => {
+                // Редкий случай: устройство не во float — без звука, часы по таймеру.
+                let _ = c.kill();
+                return;
+            }
+        };
+        let Ok(stream) = stream else { return };
+        let _ = stream.play();
+        self.procs.push(c);
+        self.audio = Some((buf, stream, rate));
+    }
+}
+
+/// Колбэк звуковой карты: отдаём сэмплы из очереди и двигаем часы.
+fn fill(buf: &AudioBuf, data: &mut [f32], ch: usize) {
+    if buf.paused.load(Ordering::Relaxed) {
+        data.fill(0.0);
+        return;
+    }
+    let vol = f32::from_bits(buf.volume.load(Ordering::Relaxed));
+    let mut q = buf.q.lock().unwrap();
+    let mut taken = 0;
+    for s in data.iter_mut() {
+        match q.pop_front() {
+            Some(v) => {
+                *s = v * vol;
+                taken += 1;
+            }
+            None => *s = 0.0,
+        }
+    }
+    drop(q);
+    buf.cv.notify_all();
+    buf.played.fetch_add((taken / ch.max(1)) as u64, Ordering::Relaxed);
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.stop_decoders();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Проигрывает файл из VIBEREPLAY_TEST_VIDEO (без звука) и проверяет
+    /// кадры, часы и перемотку: cargo test player -- --ignored
+    #[test]
+    #[ignore]
+    fn plays_and_seeks() {
+        let path = std::env::var("VIBEREPLAY_TEST_VIDEO").expect("укажите файл");
+        let ff = crate::config::resolve_ffmpeg("ffmpeg");
+        let mut p = super::Player::open(std::path::Path::new(&path), &ff).unwrap();
+        p.set_volume(0.0);
+        println!("duration {:.2}, size {:?}, tracks {:?}", p.duration, p.size, p.tracks);
+        let run = |p: &mut super::Player, ms: u64| {
+            let t0 = std::time::Instant::now();
+            let mut frames = 0;
+            while t0.elapsed().as_millis() < ms as u128 {
+                p.tick();
+                if let Some((_, fresh)) = p.frame.as_mut() {
+                    if *fresh {
+                        *fresh = false;
+                        frames += 1;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            frames
+        };
+        let f = run(&mut p, 2000);
+        println!("after 2 s: pos {:.2}, frames shown {f}", p.position());
+        assert!(f > 20 && p.position() > 1.0);
+        p.seek(6.0);
+        let f = run(&mut p, 1000);
+        println!("after seek to 6 s + 1 s: pos {:.2}, frames {f}", p.position());
+        assert!(p.position() > 6.3 && p.position() < 8.0);
+        p.set_playing(false);
+        let before = p.position();
+        run(&mut p, 500);
+        println!("paused: {:.2} -> {:.2}", before, p.position());
+        assert!((p.position() - before).abs() < 0.05);
+        p.set_track(2);
+        p.set_playing(true);
+        let f = run(&mut p, 800);
+        println!("track 3: pos {:.2}, frames {f}", p.position());
+        assert!(f > 5);
+    }
+}
