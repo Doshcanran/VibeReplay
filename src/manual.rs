@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Ручная запись: вторая горячая клавиша — «старт/стоп», независимо от буфера.
 //!
 //! Отдельный ffmpeg пишет сразу в файл MKV (он остаётся читаемым, даже если

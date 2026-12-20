@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! «Нажми, чтобы говорить»: опрашиваем клавишу (или кнопку мыши) 60 раз в
 //! секунду через GetAsyncKeyState — работает в любой игре, без хуков.
 

@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Встроенный плеер: картинка и звук декодируются двумя ffmpeg в фоне,
 //! звук играет через cpal и служит часами, кадры показываются по этим часам.
 //! Перемотка = перезапуск декодирования с нужной секунды.

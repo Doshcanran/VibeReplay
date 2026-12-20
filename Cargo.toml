@@ -2,6 +2,8 @@
 name = "vibereplay"
 version = "0.1.0"
 edition = "2024"
+license = "MPL-2.0"
+description = "VibeReplay — instant replay recorder for Windows"
 
 [dependencies]
 anyhow = "1.0.105"

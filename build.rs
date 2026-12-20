@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Сборка: из assets/vibereplay.png делаем
 //! * app.ico (16…256 px) — иконка самого exe в Проводнике и на панели задач;
 //! * icon32.rgba / icon256.rgba — готовые пиксели для трея и окна

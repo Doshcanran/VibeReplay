@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Профили настроек записи: «Турнир 1440p/120», «Экономный» и свои.
 //!
 //! Профиль хранит только то, что относится к записи (источник, качество,
