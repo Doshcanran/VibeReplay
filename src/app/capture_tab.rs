@@ -354,8 +354,8 @@ impl App {
             }
             ui.checkbox(&mut c.ten_bit, t("10 бит / HDR (HEVC Main10)", "10-bit / HDR (HEVC Main10)"));
             ui.checkbox(&mut c.low_memory, t("Экономия памяти (без B-кадров)", "Save memory (no B-frames)")).on_hover_text(t(
-                "ffmpeg записи занимает примерно вдвое меньше оперативной памяти; при том же битрейте сжатие на 5–10 % хуже.",
-                "The recording ffmpeg uses about half the RAM; compression is 5–10% less efficient at the same bitrate.",
+                "ffmpeg записи занимает примерно вдвое меньше оперативной и видеопамяти. Качество то же, но ролики на 20–40 % крупнее.",
+                "The recording ffmpeg uses about half the RAM and VRAM. Same quality, but clips are 20–40% larger.",
             ));
             if c.ten_bit {
                 ui.label(muted(if base_hdr {

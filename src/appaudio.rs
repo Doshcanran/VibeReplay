@@ -212,8 +212,11 @@ mod tests {
     #[test]
     #[ignore]
     fn app_capture() {
+        // ffplay нужен только этому тесту: в урезанной сборке рядом с ffmpeg
+        // его нет, тогда берём из PATH (например, полный ffmpeg из winget).
         let ff = crate::config::resolve_ffmpeg("ffmpeg");
-        let ffplay = std::path::Path::new(&ff).with_file_name("ffplay.exe");
+        let near = std::path::Path::new(&ff).with_file_name("ffplay.exe");
+        let ffplay = if near.exists() { near } else { "ffplay.exe".into() };
         let mut child = std::process::Command::new(ffplay)
             .args(["-hide_banner", "-loglevel", "quiet", "-nodisp", "-autoexit", "-f", "lavfi", "-i", "sine=f=440:d=4,volume=0.02"])
             .spawn()
