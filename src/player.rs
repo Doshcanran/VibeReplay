@@ -29,6 +29,10 @@ struct AudioBuf {
     cv: Condvar,
     /// Сколько кадров (сэмплов на канал) уже проиграно с начала декодирования.
     played: AtomicU64,
+    /// Через сколько мкс прозвучит конец последнего отданного карте блока:
+    /// задержка вывода (у USB-гарнитур с объёмным звуком — десятки мс и больше)
+    /// плюс сам блок. Часы вычитают её, иначе картинка опережает звук.
+    delay_us: AtomicU64,
     paused: AtomicBool,
     volume: AtomicU32,
     stop: AtomicBool,
@@ -121,7 +125,11 @@ impl Player {
     /// Текущая позиция, секунд.
     pub fn position(&self) -> f64 {
         let t = match &self.audio {
-            Some((buf, _, rate)) => self.base + buf.played.load(Ordering::Relaxed) as f64 / *rate as f64,
+            Some((buf, _, rate)) => {
+                let played = buf.played.load(Ordering::Relaxed) as f64 / *rate as f64;
+                let delay = buf.delay_us.load(Ordering::Relaxed) as f64 / 1e6;
+                self.base + (played - delay).max(0.0)
+            }
             None => self.base + self.wall_acc + self.wall.map_or(0.0, |w| w.elapsed().as_secs_f64()),
         };
         t.min(self.duration.max(0.0))
@@ -293,6 +301,7 @@ impl Player {
             q: Mutex::new(VecDeque::new()),
             cv: Condvar::new(),
             played: AtomicU64::new(0),
+            delay_us: AtomicU64::new(0),
             paused: AtomicBool::new(true), // до первого кадра (см. waiting)
             volume: AtomicU32::new(self.volume.to_bits()),
             stop: AtomicBool::new(false),
@@ -332,7 +341,13 @@ impl Player {
         let stream = match cfg.sample_format() {
             cpal::SampleFormat::F32 => dev.build_output_stream(
                 cfg.config(),
-                move |data: &mut [f32], _: &cpal::OutputCallbackInfo| fill(&play, data, chn),
+                move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
+                    let ts = info.timestamp();
+                    let latency = ts.playback.duration_since(ts.callback);
+                    let block = std::time::Duration::from_secs_f64((data.len() / chn.max(1)) as f64 / rate as f64);
+                    play.delay_us.store((latency + block).as_micros() as u64, Ordering::Relaxed);
+                    fill(&play, data, chn)
+                },
                 |_| {},
                 None,
             ),
@@ -390,6 +405,7 @@ mod tests {
         let mut p = super::Player::open(std::path::Path::new(&path), &ff).unwrap();
         p.set_volume(0.0);
         println!("duration {:.2}, size {:?}, tracks {:?}", p.duration, p.size, p.tracks);
+        let delay = |p: &super::Player| p.audio.as_ref().map(|(b, _, _)| b.delay_us.load(std::sync::atomic::Ordering::Relaxed));
         let run = |p: &mut super::Player, ms: u64| {
             let t0 = std::time::Instant::now();
             let mut frames = 0;
@@ -406,7 +422,7 @@ mod tests {
             frames
         };
         let f = run(&mut p, 2000);
-        println!("after 2 s: pos {:.2}, frames shown {f}", p.position());
+        println!("after 2 s: pos {:.2}, frames shown {f}, output delay {:?} us", p.position(), delay(&p));
         assert!(f > 20 && p.position() > 1.0);
         // Первый кадр после перемотки — до ~2 с (3440×1440, HEVC 4:4:4 без
         // аппаратного декодирования); часы всё это время стоят.
