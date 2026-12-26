@@ -97,6 +97,8 @@ pub struct Settings {
     pub manual_dir: PathBuf,
     /// Горячая клавиша ручной записи (старт/стоп).
     pub record_hotkey: String,
+    /// Горячая клавиша буфера повторов (включить/выключить).
+    pub buffer_hotkey: String,
     /// 10-битное видео (HEVC Main10); на HDR-мониторе — с HDR-метками.
     pub ten_bit: bool,
     /// Экономия памяти: без B-кадров и с минимальной очередью кодировщика.
@@ -162,6 +164,7 @@ impl Default for Settings {
             overlay: true,
             manual_dir: PathBuf::new(),
             record_hotkey: "ctrl+alt+f9".into(),
+            buffer_hotkey: "ctrl+alt+f8".into(),
             ten_bit: false,
             low_memory: false,
             chroma444: true,
@@ -263,6 +266,7 @@ impl Settings {
         a.game_in_name = self.game_in_name;
         a.overlay = self.overlay;
         a.record_hotkey = self.record_hotkey.clone();
+        a.buffer_hotkey = self.buffer_hotkey.clone();
         a.manual_dir = self.manual_dir.clone();
         a.profiles = self.profiles.clone();
         a.active_profile = self.active_profile.clone();

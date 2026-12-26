@@ -21,7 +21,9 @@ English and Russian interface.
 
 * **Replay buffer**: 10 seconds to 60 minutes. Kept on disk or, if you like,
   **in RAM** (spares your SSD). Saving takes a fraction of a second: the clip
-  is joined without re-encoding.
+  is joined without re-encoding. After a save the buffer is cleared and the next
+  replay starts from scratch (it may include up to 2 seconds of the previous one).
+  The buffer can be turned on and off with a hotkey.
 * **What to record**: any monitor or a game/app window. While the window is not
   there, a fallback monitor is recorded; a fullscreen game is captured through its
   monitor. The source switches **without a pause** and without losing the buffer.
@@ -38,7 +40,7 @@ English and Russian interface.
   video editor.
 * **Microphone**: volume, push-to-talk (a key or mouse button), noise
   suppression; the level meter works even when not recording, so you can test the mic.
-* **Manual recording**: a regular long recording to MKV on a second hotkey,
+* **Manual recording**: a regular long recording to MKV on its own hotkey,
   independent of the buffer, with its own folder and a "● REC" indicator.
 * **Replays**: cards with a thumbnail, duration and game; a **built-in player**
   with seeking and track selection; rename, move to Recycle Bin, auto-cleanup
@@ -121,8 +123,8 @@ The installer is built with `powershell -ExecutionPolicy Bypass -File installer\
 (requires [Inno Setup 6](https://jrsoftware.org/isinfo.php) and the minimal ffmpeg from
 `tools\ffmpeg`).
 
-By default recording does **not** start on launch: press "Start buffer" or
-enable "Start recording on launch" in the settings.
+By default recording does **not** start on launch: press "Start buffer"
+(or **Ctrl + Alt + F8**), or enable "Start recording on launch" in the settings.
 
 ### Default hotkeys
 
@@ -130,8 +132,10 @@ enable "Start recording on launch" in the settings.
 |---|---|
 | Save replay | **Ctrl + Alt + F10** (Alt + F10 is usually taken by the NVIDIA overlay) |
 | Manual recording start/stop | **Ctrl + Alt + F9** |
+| Replay buffer start/stop | **Ctrl + Alt + F8** |
 | Push-to-talk (hold) | **Mouse 4** (if enabled) |
 
+Turning the buffer off discards what it holds, so save the replay first.
 Any of them can be set by pressing the keys: "⚙ Settings → Hotkeys → Change".
 The close button minimizes the window to the tray; to exit, use "Quit" in the
 tray menu or in the settings.

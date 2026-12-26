@@ -124,9 +124,11 @@ impl MemBuf {
     }
 
     /// Последние `n` кусков для сохранения (+ недописанный кусок текущего
-    /// поколения — его последний кадр обрежет сохранение).
-    pub fn take_last(&self, n: usize) -> Vec<Piece> {
+    /// поколения — его последний кадр обрежет сохранение). Второе значение —
+    /// ключ последнего готового куска: до него буфер можно очистить.
+    pub fn take_last(&self, n: usize) -> (Vec<Piece>, Option<(u32, u64)>) {
         let st = lock(&self.st);
+        let upto = st.done.keys().next_back().copied();
         let mut all: Vec<((u32, u64), Arc<Vec<u8>>)> = st.done.iter().map(|(k, v)| (*k, v.clone())).collect();
         for (g, p) in &st.partial {
             if !p.is_empty() {
@@ -135,7 +137,16 @@ impl MemBuf {
         }
         all.sort_by_key(|(k, _)| *k);
         let start = all.len().saturating_sub(n);
-        all.drain(start..).map(|(_, v)| Piece::Mem(v)).collect()
+        (all.drain(start..).map(|(_, v)| Piece::Mem(v)).collect(), upto)
+    }
+
+    /// Удаляет готовые куски до `upto` включительно (они уже сохранены).
+    pub fn drop_through(&self, upto: (u32, u64)) {
+        let mut st = lock(&self.st);
+        let keep = st.done.split_off(&(upto.0, upto.1 + 1));
+        let gone = std::mem::replace(&mut st.done, keep);
+        let bytes: u64 = gone.values().map(|v| v.len() as u64).sum();
+        st.bytes = st.bytes.saturating_sub(bytes);
     }
 }
 
@@ -191,5 +202,26 @@ mod tests {
         assert!(st.done.values().all(|c| c[0] == 0x47 && c.len() % P == 0));
         let last = st.done.values().last().unwrap();
         assert_eq!(((last[1] as u16 & 0x1F) << 8) | last[2] as u16, 256, "кусок начинается с ключевого кадра видео");
+    }
+
+    #[test]
+    fn clearing_after_save_keeps_newer_pieces() {
+        let mb = MemBuf::default();
+        let put = |g: u32, n: u64| {
+            let mut st = lock(&mb.st);
+            st.done.insert((g, n), Arc::new(vec![0; 10]));
+            st.bytes += 10;
+        };
+        put(0, 5);
+        put(1, 0);
+        lock(&mb.st).partial.insert(1, vec![0; 3]);
+        lock(&mb.st).bytes += 3;
+        let (pieces, upto) = mb.take_last(10);
+        assert_eq!((pieces.len(), upto), (3, Some((1, 0))));
+        put(1, 1); // дописался, пока шло сохранение
+        mb.drop_through(upto.unwrap());
+        assert_eq!(lock(&mb.st).done.keys().copied().collect::<Vec<_>>(), [(1, 1)]);
+        assert_eq!(mb.bytes(), 13);
+        assert!(mb.has_data(1));
     }
 }

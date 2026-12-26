@@ -17,7 +17,7 @@ use crate::recorder::{list_segments, CREATE_NO_WINDOW, SEGMENT_SECS};
 /// Склеивает последние `seconds` из буфера на диске в файл `out`.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn save(ffmpeg: &str, buf_dir: &Path, out: &Path, seconds: u32, tracks: &[String]) -> Result<PathBuf> {
-    save_pieces(ffmpeg, disk_pieces(buf_dir, seconds)?, out, seconds, tracks)
+    save_pieces(ffmpeg, open_last(&list_segments(buf_dir)?, seconds), out, seconds, tracks)
 }
 
 /// Сколько кусков нужно на `seconds` (последний ещё пишется — берём на один больше).
@@ -25,12 +25,11 @@ pub fn pieces_for(seconds: u32) -> usize {
     (seconds.div_ceil(SEGMENT_SECS) + 1) as usize
 }
 
-/// Последние куски буфера на диске. Файлы открываются сразу: открытый файл
+/// Открывает последние куски буфера на диске. Файлы открываются сразу: открытый файл
 /// остаётся читаемым, даже если уборщик удалит его во время сохранения.
-pub fn disk_pieces(buf_dir: &Path, seconds: u32) -> Result<Vec<Piece>> {
-    let segs = list_segments(buf_dir)?;
+pub fn open_last(segs: &[PathBuf], seconds: u32) -> Vec<Piece> {
     let take = &segs[segs.len().saturating_sub(pieces_for(seconds))..];
-    Ok(take.iter().filter_map(|p| File::open(p).ok()).map(Piece::File).collect())
+    take.iter().filter_map(|p| File::open(p).ok()).map(Piece::File).collect()
 }
 
 /// Склеивает куски (с диска или из памяти) в файл `out` без перекодирования.

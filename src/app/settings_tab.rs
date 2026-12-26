@@ -12,6 +12,7 @@ impl App {
         // Снимаем глобальные клавиши, иначе Windows перехватит их до окна.
         self.hotkey = None;
         self.record_hotkey = None;
+        self.buffer_hotkey = None;
         self.capturing = Some(what);
         self.hotkey_hint = None;
     }
@@ -86,6 +87,10 @@ impl App {
                     self.cfg.record_hotkey = spec.clone();
                     self.applied.record_hotkey = spec;
                 }
+                Cap::Buffer => {
+                    self.cfg.buffer_hotkey = spec.clone();
+                    self.applied.buffer_hotkey = spec;
+                }
                 Cap::Ptt => {
                     self.cfg.ptt_key = spec.clone();
                     self.applied.ptt_key = spec;
@@ -101,9 +106,12 @@ impl App {
     pub(super) fn hotkeys_card(&mut self, ui: &mut egui::Ui) {
         let rows = [
             (Cap::Save, t("Сохранить повтор", "Save replay"), self.applied.hotkey.clone(), self.hotkey.is_some()),
+            (Cap::Buffer, t("Буфер повторов (старт/стоп)", "Replay buffer (start/stop)"), self.applied.buffer_hotkey.clone(), self.buffer_hotkey.is_some()),
             (Cap::Record, t("Ручная запись (старт/стоп)", "Manual recording (start/stop)"), self.applied.record_hotkey.clone(), self.record_hotkey.is_some()),
             (Cap::Ptt, t("Нажми, чтобы говорить (держать)", "Push to talk (hold)"), self.applied.ptt_key.clone(), true),
         ];
+        let a = &self.applied;
+        let same = a.hotkey == a.record_hotkey || a.hotkey == a.buffer_hotkey || a.record_hotkey == a.buffer_hotkey;
         let mut start: Option<Cap> = None;
         let mut cancel = false;
         card().show(ui, |ui| {
@@ -134,9 +142,9 @@ impl App {
                 ui.label(muted(t("Клавиша или кнопка мыши (колесо, боковые) · Esc — отмена", "A key or mouse button (wheel, side buttons) · Esc to cancel")));
             } else if self.capturing.is_some() {
                 ui.label(muted(t("Esc — отмена", "Esc to cancel")));
-            } else if self.applied.hotkey == self.applied.record_hotkey {
-                ui.label(warn(t("⚠ У сохранения и ручной записи одна клавиша — задайте разные", "⚠ Save and manual recording use the same key — set different ones")));
-            } else if self.hotkey.is_none() || self.record_hotkey.is_none() {
+            } else if same {
+                ui.label(warn(t("⚠ Одна клавиша задана для разных действий — задайте разные", "⚠ The same key is used for different actions — set different ones")));
+            } else if self.hotkey.is_none() || self.record_hotkey.is_none() || self.buffer_hotkey.is_none() {
                 ui.label(warn(t("⚠ Оранжевое сочетание занято другой программой — выберите другое", "⚠ The orange combination is taken by another app — pick another")));
             }
         });

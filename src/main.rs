@@ -4,8 +4,9 @@
 
 //! VibeReplay — лёгкий рекордер повторов («как ShadowPlay») для Windows.
 //!
-//! * ffmpeg захватывает экран через Desktop Duplication (`ddagrab`) прямо в
-//!   видеопамять и кодирует аппаратным NVENC — процессор кадры не трогает.
+//! * ffmpeg захватывает экран или окно через Windows Graphics Capture
+//!   (`gfxcapture`) прямо в видеопамять и кодирует видеокартой (NVENC, AMF,
+//!   QSV) — процессор кадры не трогает.
 //! * Звук системы (WASAPI loopback) и микрофон снимаются через cpal и идут в
 //!   ffmpeg по именованным каналам; ffmpeg сводит их в одну дорожку.
 //! * ffmpeg пишет поток кусками по 2 секунды во временную папку, программа
@@ -103,7 +104,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| Ok(Box::new(app::App::new(cc, cfg, from_autostart)))),
     );
-    recorder::stop();
+    recorder::stop_and_wait();
     result
 }
 

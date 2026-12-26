@@ -59,6 +59,7 @@ const MUTED: Color32 = Color32::from_rgb(0x8A, 0x8F, 0x9C);
 enum Cap {
     Save,
     Record,
+    Buffer,
     Ptt,
 }
 
@@ -70,7 +71,7 @@ pub fn quit() -> ! {
         manual::stop();
         std::thread::sleep(Duration::from_millis(1500)); // дать дописать MKV
     }
-    recorder::stop();
+    recorder::stop_and_wait();
     unsafe {
         use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
         TerminateProcess(GetCurrentProcess(), 0);
@@ -85,6 +86,7 @@ pub struct App {
     applied: Settings,
     hotkey: Option<Hotkey>,
     record_hotkey: Option<Hotkey>,
+    buffer_hotkey: Option<Hotkey>,
     mics: Vec<String>,
     tray: Option<tray::Tray>,
     /// Что последний раз показано в трее: состояние, ручная запись, язык.
@@ -154,6 +156,7 @@ impl App {
             applied: cfg,
             hotkey: None,
             record_hotkey: None,
+            buffer_hotkey: None,
             mics: audio::list_mics(),
             tray,
             tray_key: None,
@@ -201,6 +204,7 @@ impl App {
     fn register_hotkeys(&mut self) {
         self.hotkey = None; // снимаем старые
         self.record_hotkey = None;
+        self.buffer_hotkey = None;
         match Hotkey::register(&self.applied.hotkey, recorder::save_replay) {
             Ok(h) => self.hotkey = Some(h),
             Err(e) => status::log(tf!("Клавиша сохранения не работает: {e:#}", "Save hotkey does not work: {e:#}")),
@@ -209,6 +213,12 @@ impl App {
             match Hotkey::register(&self.applied.record_hotkey, manual::toggle) {
                 Ok(h) => self.record_hotkey = Some(h),
                 Err(e) => status::log(tf!("Клавиша ручной записи не работает: {e:#}", "Recording hotkey does not work: {e:#}")),
+            }
+        }
+        if self.applied.buffer_hotkey != self.applied.hotkey && self.applied.buffer_hotkey != self.applied.record_hotkey {
+            match Hotkey::register(&self.applied.buffer_hotkey, recorder::toggle) {
+                Ok(h) => self.buffer_hotkey = Some(h),
+                Err(e) => status::log(tf!("Клавиша буфера не работает: {e:#}", "Buffer hotkey does not work: {e:#}")),
             }
         }
     }
@@ -224,8 +234,9 @@ impl App {
     }
 
     fn apply(&mut self) {
-        let hotkeys_changed =
-            self.cfg.hotkey != self.applied.hotkey || self.cfg.record_hotkey != self.applied.record_hotkey;
+        let hotkeys_changed = self.cfg.hotkey != self.applied.hotkey
+            || self.cfg.record_hotkey != self.applied.record_hotkey
+            || self.cfg.buffer_hotkey != self.applied.buffer_hotkey;
         let restart = self.applied.needs_restart(&self.cfg) && recorder::state() == State::Recording;
         if self.cfg.ffmpeg != self.applied.ffmpeg {
             crate::ffcheck::check_async(&self.cfg.ffmpeg);
@@ -328,6 +339,10 @@ impl eframe::App for App {
                 .show_separator_line(false)
                 .frame(egui::Frame::new().fill(CARD).inner_margin(Margin::symmetric(16, 0)))
                 .show(ui, |ui| self.apply_bar(ui));
+        } else {
+            // Панель занимает один авто-id. Без этого при её появлении менялись id
+            // всего, что ниже, и ползунок «застывал» на первом же шаге.
+            ui.skip_ahead_auto_ids(1);
         }
 
         egui::CentralPanel::default()

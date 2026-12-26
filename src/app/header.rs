@@ -178,7 +178,12 @@ impl App {
                     t("⏺  Начать буфер", "⏺  Start buffer")
                 };
                 let b = egui::Button::new(RichText::new(label).color(TEXT)).fill(CONTROL).corner_radius(10).min_size(Vec2::new(half, 34.0));
-                if ui.add(b).on_hover_text(t("Кольцевой буфер для мгновенных повторов", "Ring buffer for instant replays")).clicked() {
+                let hint = tf!(
+                    "Кольцевой буфер для мгновенных повторов · {}",
+                    "Ring buffer for instant replays · {}",
+                    pretty_hotkey(&self.applied.buffer_hotkey)
+                );
+                if ui.add(b).on_hover_text(hint).clicked() {
                     if state == State::Recording {
                         self.stop();
                     } else {

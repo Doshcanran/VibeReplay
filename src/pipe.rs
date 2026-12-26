@@ -62,6 +62,9 @@ pub fn spawn_writer(mut pipe: File, feed: Feed, client_pid: u32) {
         unsafe { ConnectNamedPipe(h, std::ptr::null_mut()) };
         let mut pid = 0u32;
         let ok = unsafe { GetNamedPipeClientProcessId(h, &mut pid) } != 0;
+        if ok && pid == std::process::id() {
+            return; // это наш unblock(): ffmpeg остановлен, так и не открыв канал
+        }
         if !ok || pid != client_pid {
             crate::status::log(crate::tf!(
                 "Канал звука: подключился чужой процесс ({pid}) — отключаю",

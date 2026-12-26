@@ -97,6 +97,7 @@ fn settings_normalize_and_restart_rules() {
     let a = Settings::default();
     let mut b = a.clone();
     b.hotkey = "ctrl+f1".into();
+    b.buffer_hotkey = "ctrl+f2".into();
     b.cleanup = "count".into();
     assert!(!a.needs_restart(&b), "клавиши и автоочистка — без перезапуска");
     b.bitrate = 40;

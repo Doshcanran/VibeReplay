@@ -281,6 +281,10 @@ impl App {
             });
             if !list.iter().any(|&(_, r, f, b)| c.resolution == r && c.fps == f && c.bitrate == b) {
                 ui.label(muted(t("Свои настройки", "Custom settings")));
+            } else {
+                // Надпись появляется прямо во время перетаскивания битрейта —
+                // id ползунка при этом меняться не должен (иначе он «застывает»).
+                ui.skip_ahead_auto_ids(1);
             }
             ui.add_space(2.0);
             Self::row(ui, t("Разрешение", "Resolution"), |ui| {

@@ -4,7 +4,7 @@
 
 //! Запись в кольцевой буфер из кусков `.ts` и «надзиратель» за ней.
 //!
-//! Видео: ddagrab (захват в видеопамять) → NVENC, без копирования через CPU.
+//! Видео: gfxcapture (захват в видеопамять) → NVENC/AMF, без копирования через CPU.
 //! Звук: каждый источник идёт в ffmpeg через свой именованный канал,
 //! ffmpeg выравнивает частоты/каналы и сводит их в одну стерео-дорожку.
 //!
@@ -82,13 +82,15 @@ pub(crate) struct Proc {
 }
 
 impl Proc {
+    /// Ждёт завершения ffmpeg — под нагрузкой это секунды (драйвер видеокарты
+    /// не сразу отпускает процесс). Не вызывать из потока окна и под SESSION.
     fn kill(mut self) {
         let _ = self.child.kill();
+        self._streams.clear(); // захват звука останавливаем сразу, не дожидаясь ffmpeg
         let _ = self.child.wait();
         for p in &self.pipes {
             pipe::unblock(p);
         }
-        // _streams освобождаются здесь — захват звука останавливается.
     }
 
     /// Аккуратная остановка командой «q»: ffmpeg дописывает последний кусок
@@ -126,6 +128,8 @@ pub(crate) struct Session {
     ffmpeg: String,
     buf_dir: PathBuf,
     started: Instant,
+    /// С какого момента копится буфер: старт сессии или последнее сохранение.
+    buffer_from: Instant,
     proc: Option<Proc>,
     /// Новый ffmpeg, который уже запущен, но ещё не начал писать: как только
     /// появится его первый кусок, старый остановится (бесшовная смена).
@@ -157,14 +161,15 @@ pub(crate) static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 /// То, что показывает окно программы. Хранится отдельно от SESSION и
 /// никогда не держится долго — интерфейс не ждёт надзирателя.
 pub(crate) struct Info {
-    started: Instant,
+    /// С какого момента копится буфер (Session::buffer_from).
+    buffer_from: Instant,
     label: String,
 }
 
 pub(crate) static INFO: Mutex<Option<Info>> = Mutex::new(None);
 
-pub(crate) fn set_info(started: Instant, label: &str) {
-    *INFO.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Info { started, label: label.to_string() });
+pub(crate) fn set_info(buffer_from: Instant, label: &str) {
+    *INFO.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Info { buffer_from, label: label.to_string() });
 }
 
 pub(crate) static FAILED: AtomicBool = AtomicBool::new(false);
@@ -224,9 +229,9 @@ pub fn source_label() -> Option<String> {
     INFO.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().map(|i| i.label.clone())
 }
 
-/// Сколько секунд уже записано в буфер (с момента старта записи).
+/// Сколько секунд уже записано в буфер (со старта записи или последнего сохранения).
 pub fn recorded_secs() -> Option<f32> {
-    INFO.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().map(|i| i.started.elapsed().as_secs_f32())
+    INFO.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().map(|i| i.buffer_from.elapsed().as_secs_f32())
 }
 
 /// Папка буфера. В выбранной пользователем папке всегда создаётся своя
@@ -253,8 +258,36 @@ pub fn free_space(path: &Path) -> Option<u64> {
     (ok != 0).then_some(free)
 }
 
+/// Горячая клавиша буфера: включить или выключить (настройки — применённые).
+pub fn toggle() {
+    let s = crate::config::current();
+    let (title, text, error) = if state() == State::Recording {
+        stop();
+        (t("Буфер выключен", "Buffer off"), String::new(), false)
+    } else {
+        match start(&s) {
+            Ok(()) => (t("● Буфер включён", "● Buffer on"), source_label().unwrap_or_default(), false),
+            Err(e) => {
+                status::log(tf!("Не удалось начать запись: {e:#}", "Failed to start recording: {e:#}"));
+                if s.notifications {
+                    notify::simple(t("Запись не началась", "Recording did not start"), &format!("{e:#}"));
+                }
+                (t("Буфер не включился", "Buffer did not start"), t("Подробности — в журнале", "See the log for details").into(), true)
+            }
+        }
+    };
+    if s.overlay {
+        overlay::show(title.into(), text, error);
+    }
+    repaint();
+}
+
 /// Запускает запись. Предыдущая (если была) останавливается.
 pub fn start(s: &Settings) -> Result<()> {
+    // Старт бывает из окна, трея и потока горячей клавиши — строго по одному,
+    // иначе второй затёр бы сессию первого вместе с работающим ffmpeg.
+    static STARTING: Mutex<()> = Mutex::new(());
+    let _one = STARTING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     stop();
     FAILED.store(false, Ordering::SeqCst);
     *LAST_ERROR.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
@@ -311,6 +344,7 @@ pub fn start(s: &Settings) -> Result<()> {
         ffmpeg: crate::config::resolve_ffmpeg(&s.ffmpeg),
         buf_dir,
         started: Instant::now(),
+        buffer_from: Instant::now(),
         proc: None,
         pending: None,
         generation: 0,
@@ -333,7 +367,7 @@ pub fn start(s: &Settings) -> Result<()> {
         }
     }
     let stop_flag = sess.stop.clone();
-    set_info(sess.started, &sess.source_label);
+    set_info(sess.buffer_from, &sess.source_label);
     *SESSION.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sess);
     audio::take_invalidated(); // ошибки старых потоков нас уже не касаются
     std::thread::spawn(move || supervise(stop_flag));
@@ -382,15 +416,31 @@ pub fn update_live(s: &Settings) {
     }
 }
 
-/// Останавливает запись и удаляет буфер.
+/// Останавливает запись и удаляет буфер. Не ждёт завершения ffmpeg: это
+/// делает фоновый поток (окно замирало на 5–8 с при «Применить» под нагрузкой).
 pub fn stop() {
+    let _ = stop_session();
+}
+
+/// То же при выходе из программы: даёт фоновой уборке время удалить буфер.
+pub fn stop_and_wait() {
+    let Some(h) = stop_session() else { return };
+    let t0 = Instant::now();
+    while !h.is_finished() && t0.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn stop_session() -> Option<std::thread::JoinHandle<()>> {
     // Сначала забираем из-под замка, потом останавливаем (замок не держим).
     let taken = SESSION.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
     *INFO.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     set_preview_spec(false, None);
     audio::reset_levels();
-    if let Some(mut sess) = taken {
-        sess.stop.store(true, Ordering::SeqCst);
+    let mut sess = taken?;
+    sess.stop.store(true, Ordering::SeqCst);
+    status::log(t("Запись остановлена", "Recording stopped"));
+    Some(std::thread::spawn(move || {
         if let Some(p) = sess.proc.take() {
             p.kill();
         }
@@ -398,8 +448,10 @@ pub fn stop() {
             p.kill();
         }
         remove_buffer(&sess.buf_dir);
-        status::log(t("Запись остановлена", "Recording stopped"));
-    }
+        if state() != State::Recording {
+            audio::reset_levels(); // захват мог успеть записать последний уровень
+        }
+    }))
 }
 
 pub(crate) fn remove_buffer(buf_dir: &Path) {
@@ -410,7 +462,19 @@ pub(crate) fn remove_buffer(buf_dir: &Path) {
     }
 }
 
-/// Сохраняет повтор в фоне (можно звать из любого потока).
+/// Буфер сохранён: следующий повтор копится заново с момента `from`.
+fn buffer_cleared(saving: &Arc<AtomicBool>, from: Instant) {
+    // Порядок замков (SESSION → INFO) — как у надзирателя.
+    let mut g = SESSION.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(sess) = g.as_mut().filter(|s| Arc::ptr_eq(&s.saving, saving)) else { return };
+    sess.buffer_from = from;
+    if let Some(i) = INFO.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
+        i.buffer_from = from;
+    }
+}
+
+/// Сохраняет повтор в фоне (можно звать из любого потока). После удачного
+/// сохранения буфер очищается; при ошибке остаётся, чтобы можно было повторить.
 pub fn save_replay() {
     let job = SESSION.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().map(|s| {
         (
@@ -418,7 +482,7 @@ pub fn save_replay() {
             (s.buf_dir.clone(), s.mem.clone()),
             s.s.clone(),
             s.saving.clone(),
-            s.started.elapsed().as_secs_f32(),
+            s.buffer_from.elapsed().as_secs_f32(),
             s.tracks.clone(),
         )
     });
@@ -447,13 +511,24 @@ pub fn save_replay() {
     }
     std::thread::spawn(move || {
         let started = Instant::now();
+        // Последний кусок ещё пишется, его не удаляем: следующий повтор начнётся
+        // с него, то есть захватит до 2 с уже сохранённого — зато без пропуска.
         let (seconds, notifications) = (settings.seconds, settings.notifications);
         let pieces = match &mem {
-            Some(m) => Ok(m.take_last(saver::pieces_for(seconds))),
-            None => saver::disk_pieces(&buf_dir, seconds),
+            Some(m) => {
+                let (p, upto) = m.take_last(saver::pieces_for(seconds));
+                Ok((p, Saved::Mem(m.clone(), upto)))
+            }
+            None => list_segments(&buf_dir).map_err(anyhow::Error::from).map(|mut segs| {
+                let p = saver::open_last(&segs, seconds);
+                segs.pop();
+                (p, Saved::Disk(segs))
+            }),
         };
-        match pieces.and_then(|p| saver::save_pieces(&ffmpeg, p, &out_path, seconds, &tracks)) {
-            Ok(path) => {
+        match pieces.and_then(|(p, saved)| Ok((saver::save_pieces(&ffmpeg, p, &out_path, seconds, &tracks)?, saved))) {
+            Ok((path, saved)) => {
+                saved.clear();
+                buffer_cleared(&saving, started);
                 status::log(tf!(
                     "Сохранено за {:.1} с: {}",
                     "Saved in {:.1} s: {}",
@@ -489,6 +564,24 @@ pub fn save_replay() {
         }
         saving.store(false, Ordering::SeqCst);
     });
+}
+
+/// Что из буфера попало в сохранённый повтор (кроме куска, который ещё пишется).
+pub(crate) enum Saved {
+    Disk(Vec<PathBuf>),
+    Mem(Arc<MemBuf>, Option<(u32, u64)>),
+}
+
+impl Saved {
+    pub(crate) fn clear(self) {
+        match self {
+            Saved::Disk(files) => files.iter().for_each(|f| {
+                let _ = std::fs::remove_file(f);
+            }),
+            Saved::Mem(m, Some(upto)) => m.drop_through(upto),
+            Saved::Mem(_, None) => {}
+        }
+    }
 }
 
 impl Session {

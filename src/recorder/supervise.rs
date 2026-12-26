@@ -85,13 +85,13 @@ pub(crate) fn supervise(stop: Arc<AtomicBool>) {
                     std::thread::spawn(move || old.stop_gracefully());
                 }
                 status::log(tf!("Переключено без паузы: {label}", "Switched seamlessly: {label}"));
-                set_info(sess.started, &label);
+                set_info(sess.buffer_from, &label);
                 sess.source_label = label;
                 audio::take_invalidated();
                 repaint();
             } else if np.exited() || np.started.elapsed() > Duration::from_secs(12) {
                 status::log(t("Новый источник не запустился — продолжаю запись прежнего", "New source failed to start — keeping the previous one"));
-                np.kill();
+                std::thread::spawn(move || np.kill()); // ждать под SESSION нельзя
                 sess.restarts.push(Instant::now());
             } else {
                 sess.pending = Some((np, label));
@@ -253,7 +253,7 @@ pub(crate) fn supervise(stop: Arc<AtomicBool>) {
                         if window_closed && sess.s.notifications {
                             notify::simple(t("Окно закрыто", "Window closed"), &tf!("Продолжаю запись: {label}", "Recording continues: {label}"));
                         }
-                        set_info(sess.started, &label);
+                        set_info(sess.buffer_from, &label);
                         sess.source_label = label;
                         audio::take_invalidated();
                     }
